@@ -3,13 +3,15 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: RepoTrust API — codebase trust score system
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: scans
+    description: Repository scan operations
 paths:
   /healthz:
     get:
@@ -24,6 +26,71 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /scans:
+    get:
+      operationId: listScans
+      tags: [scans]
+      summary: List recent scans
+      description: Returns recently submitted scans, newest first
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: List of scans
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ScanSummary"
+    post:
+      operationId: createScan
+      tags: [scans]
+      summary: Submit a repository for scanning
+      description: Creates a new scan record and runs the scan asynchronously
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScanRequest"
+      responses:
+        "201":
+          description: Scan created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Scan"
+  /scans/{id}:
+    get:
+      operationId: getScan
+      tags: [scans]
+      summary: Get scan by id
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Scan details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Scan"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +100,197 @@ components:
           type: string
       required:
         - status
-
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+    ScanRequest:
+      type: object
+      properties:
+        repoUrl:
+          type: string
+          description: Public GitHub repository URL
+          example: "https://github.com/expressjs/express"
+      required:
+        - repoUrl
+    ScanStatus:
+      type: string
+      enum: [pending, running, complete, failed]
+    RiskLevel:
+      type: string
+      enum: [low, medium, high, critical]
+    ScoreFactor:
+      type: object
+      description: A single signal that contributed to the trust score
+      properties:
+        key:
+          type: string
+          description: Stable identifier for the factor
+        label:
+          type: string
+          description: Human-readable factor name
+        impact:
+          type: number
+          description: Points subtracted from the score (positive number)
+        severity:
+          type: string
+          enum: [info, low, medium, high, critical]
+        explanation:
+          type: string
+          description: Human-readable explanation
+        value:
+          type: string
+          description: The raw measured value as a string (e.g. "3", "180 days")
+      required:
+        - key
+        - label
+        - impact
+        - severity
+        - explanation
+        - value
+    ScanSignals:
+      type: object
+      properties:
+        criticalVulns:
+          type: integer
+        highVulns:
+          type: integer
+        mediumVulns:
+          type: integer
+        lowVulns:
+          type: integer
+        secretsFound:
+          type: integer
+        staticIssues:
+          type: integer
+        outdatedDependenciesRatio:
+          type: number
+        busFactor:
+          type: integer
+        contributorCount:
+          type: integer
+        commitCount:
+          type: integer
+        lastCommitDays:
+          type: integer
+        ciPresent:
+          type: boolean
+        hasReadme:
+          type: boolean
+        hasLicense:
+          type: boolean
+        primaryLanguage:
+          type: string
+          nullable: true
+        repoSizeKb:
+          type: integer
+        stars:
+          type: integer
+        forks:
+          type: integer
+        openIssues:
+          type: integer
+      required:
+        - criticalVulns
+        - highVulns
+        - mediumVulns
+        - lowVulns
+        - secretsFound
+        - staticIssues
+        - outdatedDependenciesRatio
+        - busFactor
+        - contributorCount
+        - commitCount
+        - lastCommitDays
+        - ciPresent
+        - hasReadme
+        - hasLicense
+        - repoSizeKb
+        - stars
+        - forks
+        - openIssues
+    ScanSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        repoUrl:
+          type: string
+        repoFullName:
+          type: string
+          nullable: true
+        status:
+          $ref: "#/components/schemas/ScanStatus"
+        score:
+          type: integer
+          nullable: true
+        riskLevel:
+          $ref: "#/components/schemas/RiskLevel"
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - id
+        - repoUrl
+        - status
+        - createdAt
+    Scan:
+      type: object
+      properties:
+        id:
+          type: string
+        repoUrl:
+          type: string
+        repoFullName:
+          type: string
+          nullable: true
+        status:
+          $ref: "#/components/schemas/ScanStatus"
+        progress:
+          type: integer
+          description: 0-100 progress while running
+        currentStage:
+          type: string
+          nullable: true
+          description: Current scan stage label
+        score:
+          type: integer
+          nullable: true
+        riskLevel:
+          $ref: "#/components/schemas/RiskLevel"
+          nullable: true
+        signals:
+          $ref: "#/components/schemas/ScanSignals"
+          nullable: true
+        factors:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScoreFactor"
+        summary:
+          type: string
+          nullable: true
+        errorMessage:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - id
+        - repoUrl
+        - status
+        - progress
+        - factors
+        - createdAt

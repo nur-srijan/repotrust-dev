@@ -1,0 +1,235 @@
+import { useLocation, useParams } from "wouter";
+import { useGetScan, getGetScanQueryKey } from "@workspace/api-client-react";
+import { Layout } from "@/components/layout";
+import { Card } from "@/components/ui/card";
+import { ScanGauge } from "@/components/scan-gauge";
+import { RiskBadge, SeverityBadge } from "@/components/risk-badge";
+import { Progress } from "@/components/ui/progress";
+import { AlertCircle, ArrowLeft, CheckCircle2, GitCommit, Users, Star, AlertTriangle, FileCode2, Shield, Activity, GitPullRequest } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+export function ScanDetail() {
+  const params = useParams();
+  const [, setLocation] = useLocation();
+  const id = params.id!;
+
+  const { data: scan, isLoading, isError } = useGetScan(id, {
+    query: {
+      queryKey: getGetScanQueryKey(id),
+      enabled: !!id,
+      refetchInterval: (q) => {
+        const status = q.state.data?.status;
+        return status === "pending" || status === "running" ? 1500 : false;
+      }
+    }
+  });
+
+  if (isLoading) {
+    return (
+      <Layout>
+        <div className="animate-pulse space-y-8">
+          <div className="h-8 w-64 bg-muted rounded" />
+          <div className="h-[400px] bg-muted/50 rounded-xl" />
+        </div>
+      </Layout>
+    );
+  }
+
+  if (isError || !scan) {
+    return (
+      <Layout>
+        <div className="flex flex-col items-center justify-center py-20">
+          <AlertCircle className="w-12 h-12 text-destructive mb-4" />
+          <h2 className="text-2xl font-bold mb-2">Scan Not Found</h2>
+          <p className="text-muted-foreground mb-6">Could not retrieve the requested scan report.</p>
+          <Button onClick={() => setLocation("/")} variant="outline">
+            <ArrowLeft className="w-4 h-4 mr-2" /> Return Home
+          </Button>
+        </div>
+      </Layout>
+    );
+  }
+
+  const isRunning = scan.status === "pending" || scan.status === "running";
+  const isFailed = scan.status === "failed";
+  const repoName = scan.repoFullName || scan.repoUrl.split('/').slice(-2).join('/');
+
+  return (
+    <Layout>
+      <div className="mb-6">
+        <button 
+          onClick={() => setLocation("/")}
+          className="text-sm text-muted-foreground hover:text-foreground flex items-center transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4 mr-1" /> New Scan
+        </button>
+      </div>
+
+      <div className="flex items-center justify-between mb-8">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-black font-mono tracking-tight">{repoName}</h1>
+          <a href={scan.repoUrl} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline font-mono">
+            {scan.repoUrl}
+          </a>
+        </div>
+        {!isRunning && !isFailed && scan.riskLevel && (
+          <RiskBadge risk={scan.riskLevel} className="text-sm px-4 py-1" />
+        )}
+      </div>
+
+      {isRunning && (
+        <Card className="p-8 border-primary/20 bg-primary/5 flex flex-col items-center justify-center text-center space-y-6">
+          <Activity className="w-12 h-12 text-primary animate-pulse" />
+          <div className="w-full max-w-md space-y-2">
+            <div className="flex justify-between text-sm font-mono">
+              <span className="text-primary font-bold uppercase tracking-wider">{scan.currentStage || "Initializing..."}</span>
+              <span>{scan.progress}%</span>
+            </div>
+            <Progress value={scan.progress} className="h-2" />
+          </div>
+          <p className="text-muted-foreground text-sm max-w-md">
+            Analyzing repository metadata, dependency trees, and commit history. This usually takes 15-30 seconds.
+          </p>
+        </Card>
+      )}
+
+      {isFailed && (
+        <Card className="p-8 border-destructive/20 bg-destructive/5 flex flex-col items-center justify-center text-center space-y-4">
+          <AlertCircle className="w-12 h-12 text-destructive" />
+          <h3 className="text-xl font-bold text-destructive">Scan Failed</h3>
+          <p className="text-muted-foreground font-mono bg-card px-4 py-2 rounded text-sm border border-destructive/10">
+            {scan.errorMessage || "Unknown error occurred during analysis."}
+          </p>
+          <Button onClick={() => setLocation("/")} variant="outline" className="mt-4">
+            Try Another Repository
+          </Button>
+        </Card>
+      )}
+
+      {scan.status === "complete" && (
+        <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
+          
+          {/* Top Section: Gauge & Summary */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <Card className="p-6 flex flex-col items-center justify-center bg-card border-border">
+              <ScanGauge score={scan.score || 0} risk={scan.riskLevel} />
+            </Card>
+            <Card className="p-6 md:col-span-2 bg-card border-border flex flex-col justify-center">
+              <h3 className="text-sm font-bold uppercase tracking-widest text-muted-foreground mb-4 flex items-center gap-2">
+                <FileCode2 className="w-4 h-4" /> Executive Summary
+              </h3>
+              <p className="text-lg leading-relaxed">
+                {scan.summary || "Analysis complete. Review the factors below."}
+              </p>
+            </Card>
+          </div>
+
+          {/* Signals Grid */}
+          {scan.signals && (
+            <div className="space-y-4">
+              <h3 className="text-sm font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-2">
+                <Activity className="w-4 h-4" /> Telemetry Data
+              </h3>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <StatCard 
+                  label="Critical Vulns" 
+                  value={scan.signals.criticalVulns} 
+                  icon={<AlertTriangle className="w-4 h-4 text-destructive" />} 
+                  alert={scan.signals.criticalVulns > 0} 
+                />
+                <StatCard 
+                  label="Secrets Found" 
+                  value={scan.signals.secretsFound} 
+                  icon={<Shield className="w-4 h-4 text-destructive" />} 
+                  alert={scan.signals.secretsFound > 0} 
+                />
+                <StatCard 
+                  label="Bus Factor" 
+                  value={scan.signals.busFactor} 
+                  icon={<Users className="w-4 h-4 text-primary" />} 
+                  alert={scan.signals.busFactor <= 1} 
+                />
+                <StatCard 
+                  label="Outdated Deps" 
+                  value={`${(scan.signals.outdatedDependenciesRatio * 100).toFixed(0)}%`} 
+                  icon={<GitPullRequest className="w-4 h-4 text-primary" />} 
+                />
+                <StatCard 
+                  label="Stars" 
+                  value={scan.signals.stars.toLocaleString()} 
+                  icon={<Star className="w-4 h-4 text-primary" />} 
+                />
+                <StatCard 
+                  label="Contributors" 
+                  value={scan.signals.contributorCount.toLocaleString()} 
+                  icon={<Users className="w-4 h-4 text-primary" />} 
+                />
+                <StatCard 
+                  label="Last Commit" 
+                  value={`${scan.signals.lastCommitDays} days ago`} 
+                  icon={<GitCommit className="w-4 h-4 text-primary" />} 
+                  alert={scan.signals.lastCommitDays > 180} 
+                />
+                <StatCard 
+                  label="CI Present" 
+                  value={scan.signals.ciPresent ? "Yes" : "No"} 
+                  icon={scan.signals.ciPresent ? <CheckCircle2 className="w-4 h-4 text-emerald-500" /> : <AlertCircle className="w-4 h-4 text-amber-500" />} 
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Factors Breakdown */}
+          <div className="space-y-4">
+            <h3 className="text-sm font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-2">
+              <Shield className="w-4 h-4" /> Factor Breakdown
+            </h3>
+            <div className="bg-card border border-border rounded-lg overflow-hidden divide-y divide-border/50">
+              {scan.factors.map((factor) => (
+                <div key={factor.key} className="p-4 md:p-5 hover:bg-muted/20 transition-colors flex flex-col md:flex-row gap-4 md:items-start justify-between">
+                  <div className="space-y-1.5 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold">{factor.label}</span>
+                      <SeverityBadge severity={factor.severity} />
+                    </div>
+                    <p className="text-sm text-muted-foreground leading-relaxed">{factor.explanation}</p>
+                  </div>
+                  <div className="flex items-center gap-6 md:justify-end min-w-[200px]">
+                    <div className="text-right">
+                      <div className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Value</div>
+                      <div className="font-mono text-sm font-semibold">{factor.value}</div>
+                    </div>
+                    <div className="text-right w-16">
+                      <div className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Impact</div>
+                      <div className={`font-mono font-bold ${factor.impact > 0 ? "text-destructive" : "text-muted-foreground"}`}>
+                        {factor.impact > 0 ? `-${factor.impact}` : "0"}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {scan.factors.length === 0 && (
+                <div className="p-8 text-center text-muted-foreground">
+                  No factors recorded for this scan.
+                </div>
+              )}
+            </div>
+          </div>
+
+        </div>
+      )}
+    </Layout>
+  );
+}
+
+function StatCard({ label, value, icon, alert = false }: { label: string, value: string | number, icon: React.ReactNode, alert?: boolean }) {
+  return (
+    <Card className={`p-4 border ${alert ? 'border-destructive/30 bg-destructive/5' : 'border-border/50 bg-card/50'}`}>
+      <div className="flex items-center gap-2 mb-2">
+        {icon}
+        <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{label}</span>
+      </div>
+      <div className="text-xl font-mono font-bold">{value}</div>
+    </Card>
+  );
+}
