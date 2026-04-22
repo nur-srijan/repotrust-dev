@@ -10,8 +10,35 @@ import {
 } from "@workspace/api-zod";
 import { runScanJob } from "../lib/scan-runner";
 import { parseRepoUrl } from "../lib/scanner";
+import { createRateLimiter } from "../middlewares/rate-limit";
+import {
+  getActiveScanCount,
+  getMaxConcurrentScans,
+  tryAcquireScanSlot,
+  releaseScanSlot,
+} from "../lib/scan-concurrency";
 
 const router: IRouter = Router();
+
+function readPositiveInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+const SCAN_RATE_LIMIT_WINDOW_MS = readPositiveInt(
+  "SCAN_RATE_LIMIT_WINDOW_MS",
+  60_000,
+);
+const SCAN_RATE_LIMIT_MAX = readPositiveInt("SCAN_RATE_LIMIT_MAX", 5);
+
+const scanCreateLimiter = createRateLimiter({
+  windowMs: SCAN_RATE_LIMIT_WINDOW_MS,
+  max: SCAN_RATE_LIMIT_MAX,
+  message:
+    "Too many scan requests from this IP. Please wait a moment and try again.",
+});
 
 function rowToScan(row: ScanRow) {
   return {
@@ -61,7 +88,7 @@ router.get("/scans", async (req, res) => {
   res.json(out);
 });
 
-router.post("/scans", async (req, res) => {
+router.post("/scans", scanCreateLimiter, async (req, res) => {
   const parsed = CreateScanBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid request body" });
@@ -74,23 +101,42 @@ router.post("/scans", async (req, res) => {
       .json({ error: "Could not parse the GitHub repository URL." });
     return;
   }
+
+  if (!tryAcquireScanSlot()) {
+    res.setHeader("Retry-After", "30");
+    res.status(429).json({
+      error:
+        "The scanner is busy running other jobs. Please retry in a few moments.",
+      activeScans: getActiveScanCount(),
+      maxConcurrentScans: getMaxConcurrentScans(),
+      retryAfterSeconds: 30,
+    });
+    return;
+  }
+
   const id = randomUUID();
   const now = new Date();
-  const inserted = await db
-    .insert(scansTable)
-    .values({
-      id,
-      repoUrl: parsed.data.repoUrl,
-      repoFullName: `${coords.owner}/${coords.repo}`,
-      status: "pending",
-      progress: 0,
-      currentStage: "Queued",
-      factors: [],
-      createdAt: now,
-    })
-    .returning();
-  const row = inserted[0];
-  // Fire-and-forget; do not await
+  let row: ScanRow;
+  try {
+    const inserted = await db
+      .insert(scansTable)
+      .values({
+        id,
+        repoUrl: parsed.data.repoUrl,
+        repoFullName: `${coords.owner}/${coords.repo}`,
+        status: "pending",
+        progress: 0,
+        currentStage: "Queued",
+        factors: [],
+        createdAt: now,
+      })
+      .returning();
+    row = inserted[0];
+  } catch (err) {
+    releaseScanSlot();
+    throw err;
+  }
+  // Fire-and-forget; the runner releases its concurrency slot in finally.
   void runScanJob(id, parsed.data.repoUrl);
   const payload = GetScanResponse.parse(rowToScan(row));
   res.status(201).json(payload);

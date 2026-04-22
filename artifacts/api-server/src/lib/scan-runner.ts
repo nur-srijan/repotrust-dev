@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { logger } from "./logger";
 import { performScan, parseRepoUrl } from "./scanner";
 import { computeScore } from "./scoring";
+import { releaseScanSlot } from "./scan-concurrency";
 
 export async function runScanJob(scanId: string, repoUrl: string) {
   const update = async (patch: Record<string, unknown>) => {
@@ -62,5 +63,7 @@ export async function runScanJob(scanId: string, repoUrl: string) {
         err instanceof Error ? err.message : "Unknown scan failure.",
       completedAt: new Date(),
     });
+  } finally {
+    releaseScanSlot();
   }
 }
