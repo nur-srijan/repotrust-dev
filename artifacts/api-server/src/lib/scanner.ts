@@ -253,15 +253,27 @@ async function shallowClone(
     ],
     { timeoutMs: 90_000 },
   );
-  if (r.code !== 0) {
+  if (r.code === 0) return dir;
+  logger.warn(
+    { code: r.code, stderr: r.stderr.slice(0, 500), branch: defaultBranch },
+    "git clone with explicit branch failed; retrying with repo default",
+  );
+  await rm(dir, { recursive: true, force: true });
+  const dir2 = await mkdtemp(path.join(tmpdir(), "repotrust-"));
+  const r2 = await run(
+    "git",
+    ["clone", "--depth", "1", url, dir2],
+    { timeoutMs: 90_000 },
+  );
+  if (r2.code !== 0) {
     logger.warn(
-      { code: r.code, stderr: r.stderr.slice(0, 500) },
-      "git clone failed",
+      { code: r2.code, stderr: r2.stderr.slice(0, 500) },
+      "git clone fallback failed",
     );
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir2, { recursive: true, force: true });
     return null;
   }
-  return dir;
+  return dir2;
 }
 
 const CI_PATHS = [
