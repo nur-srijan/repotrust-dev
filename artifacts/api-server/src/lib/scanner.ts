@@ -375,10 +375,39 @@ async function runGitleaks(
     const text = await readFile(reportPath, "utf8");
     const data = JSON.parse(text) as unknown;
     const arr = Array.isArray(data) ? data : [];
-    return { secretsFound: arr.length, available: true, version, raw: arr.slice(0, 50) };
+    const findings = arr.slice(0, 200).map((item) => {
+      const o = (item ?? {}) as Record<string, unknown>;
+      const secret = typeof o.Secret === "string" ? o.Secret : null;
+      const redactedPreview = secret
+        ? `${secret.slice(0, 4)}${"*".repeat(Math.max(4, Math.min(20, secret.length - 4)))}`
+        : null;
+      const fileRaw = typeof o.File === "string" ? o.File : "";
+      return {
+        ruleId: typeof o.RuleID === "string" ? o.RuleID : "unknown",
+        description: typeof o.Description === "string" ? o.Description : null,
+        file: stripRepoPrefix(fileRaw, repoDir),
+        startLine: Number.isFinite(o.StartLine) ? Number(o.StartLine) : 0,
+        endLine: Number.isFinite(o.EndLine) ? Number(o.EndLine) : 0,
+        redactedPreview,
+      };
+    });
+    return {
+      secretsFound: arr.length,
+      available: true,
+      version,
+      raw: { findings },
+    };
   } catch {
     return { secretsFound: 0, available: true, version, raw: null };
   }
+}
+
+function stripRepoPrefix(filePath: string, repoDir: string): string {
+  if (!filePath) return filePath;
+  if (filePath.startsWith(repoDir)) {
+    return filePath.slice(repoDir.length).replace(/^[/\\]+/, "");
+  }
+  return filePath;
 }
 
 async function runSemgrep(
@@ -406,12 +435,34 @@ async function runSemgrep(
   );
   try {
     const data = JSON.parse(r.stdout) as { results?: unknown[] };
-    const findings = Array.isArray(data.results) ? data.results : [];
+    const rawFindings = Array.isArray(data.results) ? data.results : [];
+    const findings = rawFindings.slice(0, 200).map((item) => {
+      const o = (item ?? {}) as Record<string, unknown>;
+      const start = (o.start ?? {}) as Record<string, unknown>;
+      const end = (o.end ?? {}) as Record<string, unknown>;
+      const extra = (o.extra ?? {}) as Record<string, unknown>;
+      const metadata = (extra.metadata ?? {}) as Record<string, unknown>;
+      const sevRaw = String(extra.severity ?? "INFO").toUpperCase();
+      const severity =
+        sevRaw === "ERROR" ? "error" : sevRaw === "WARNING" ? "warning" : "info";
+      let primaryUrl: string | null = null;
+      const src = metadata.source ?? metadata.source_uri ?? metadata.shortlink;
+      if (typeof src === "string") primaryUrl = src;
+      return {
+        checkId: typeof o.check_id === "string" ? o.check_id : "unknown",
+        message: typeof extra.message === "string" ? extra.message : "",
+        severity,
+        file: stripRepoPrefix(typeof o.path === "string" ? o.path : "", repoDir),
+        startLine: Number.isFinite(start.line) ? Number(start.line) : 0,
+        endLine: Number.isFinite(end.line) ? Number(end.line) : 0,
+        primaryUrl,
+      };
+    });
     return {
-      staticIssues: findings.length,
+      staticIssues: rawFindings.length,
       available: true,
       version,
-      raw: findings.slice(0, 50),
+      raw: { findings },
     };
   } catch {
     return { staticIssues: 0, available: true, version, raw: null };
@@ -463,7 +514,7 @@ async function runTrivy(repoDir: string): Promise<TrivyResult> {
   try {
     const data = JSON.parse(r.stdout) as {
       Results?: Array<{
-        Vulnerabilities?: Array<{ Severity?: string }>;
+        Vulnerabilities?: Array<Record<string, unknown>>;
         Packages?: unknown[];
       }>;
     };
@@ -473,18 +524,62 @@ async function runTrivy(repoDir: string): Promise<TrivyResult> {
     let low = 0;
     let totalDeps = 0;
     const outdatedPkgs = new Set<string>();
+    const findings: Array<{
+      id: string;
+      pkgName: string;
+      installedVersion: string | null;
+      fixedVersion: string | null;
+      severity: "critical" | "high" | "medium" | "low" | "unknown";
+      title: string | null;
+      primaryUrl: string | null;
+      references: string[];
+    }> = [];
     for (const result of data.Results ?? []) {
       const pkgs = result.Packages ?? [];
       totalDeps += pkgs.length;
       for (const v of result.Vulnerabilities ?? []) {
-        const sev = (v.Severity ?? "").toUpperCase();
-        if (sev === "CRITICAL") critical++;
-        else if (sev === "HIGH") high++;
-        else if (sev === "MEDIUM") medium++;
-        else if (sev === "LOW") low++;
-        const vAny = v as Record<string, unknown>;
-        const pkgName = vAny.PkgName as string | undefined;
+        const sevUpper = String(v.Severity ?? "").toUpperCase();
+        if (sevUpper === "CRITICAL") critical++;
+        else if (sevUpper === "HIGH") high++;
+        else if (sevUpper === "MEDIUM") medium++;
+        else if (sevUpper === "LOW") low++;
+        const pkgName = typeof v.PkgName === "string" ? v.PkgName : "";
         if (pkgName) outdatedPkgs.add(pkgName);
+        const sev: "critical" | "high" | "medium" | "low" | "unknown" =
+          sevUpper === "CRITICAL"
+            ? "critical"
+            : sevUpper === "HIGH"
+              ? "high"
+              : sevUpper === "MEDIUM"
+                ? "medium"
+                : sevUpper === "LOW"
+                  ? "low"
+                  : "unknown";
+        const id = typeof v.VulnerabilityID === "string" ? v.VulnerabilityID : "";
+        if (!id) continue;
+        const refs = Array.isArray(v.References)
+          ? (v.References as unknown[]).filter(
+              (x): x is string => typeof x === "string",
+            )
+          : [];
+        const primaryUrl =
+          typeof v.PrimaryURL === "string"
+            ? v.PrimaryURL
+            : refs[0] ?? `https://nvd.nist.gov/vuln/detail/${id}`;
+        if (findings.length < 500) {
+          findings.push({
+            id,
+            pkgName,
+            installedVersion:
+              typeof v.InstalledVersion === "string" ? v.InstalledVersion : null,
+            fixedVersion:
+              typeof v.FixedVersion === "string" ? v.FixedVersion : null,
+            severity: sev,
+            title: typeof v.Title === "string" ? v.Title : null,
+            primaryUrl,
+            references: refs.slice(0, 8),
+          });
+        }
       }
     }
     const outdatedRatio =
@@ -498,7 +593,7 @@ async function runTrivy(repoDir: string): Promise<TrivyResult> {
       outdatedDependenciesRatio: outdatedRatio,
       available: true,
       version,
-      raw: { critical, high, medium, low, totalDeps },
+      raw: { critical, high, medium, low, totalDeps, findings },
     };
   } catch {
     return {
@@ -802,6 +897,10 @@ export async function performScan(
       available: gitleaks.available,
       count: gitleaks.secretsFound,
       version: gitleaks.version,
+      findings:
+        gitleaks.raw && typeof gitleaks.raw === "object"
+          ? (gitleaks.raw as { findings?: unknown[] }).findings ?? []
+          : [],
     };
     let secretsFound = gitleaks.secretsFound;
     if (!gitleaks.available) {
@@ -816,6 +915,10 @@ export async function performScan(
       available: semgrep.available,
       count: semgrep.staticIssues,
       version: semgrep.version,
+      findings:
+        semgrep.raw && typeof semgrep.raw === "object"
+          ? (semgrep.raw as { findings?: unknown[] }).findings ?? []
+          : [],
     };
     let staticIssues = semgrep.staticIssues;
     if (!semgrep.available) {
@@ -833,6 +936,10 @@ export async function performScan(
       medium: trivy.mediumVulns,
       low: trivy.lowVulns,
       version: trivy.version,
+      findings:
+        trivy.raw && typeof trivy.raw === "object"
+          ? (trivy.raw as { findings?: unknown[] }).findings ?? []
+          : [],
     };
 
     let criticalVulns = trivy.criticalVulns;

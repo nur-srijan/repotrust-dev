@@ -7,6 +7,7 @@
  */
 
 export * from "./errorResponse";
+export * from "./findings";
 export * from "./healthStatus";
 export * from "./listScansParams";
 export * from "./riskLevel";
@@ -19,3 +20,8 @@ export * from "./scanStatus";
 export * from "./scanSummary";
 export * from "./scoreFactor";
 export * from "./scoreFactorSeverity";
+export * from "./secretFinding";
+export * from "./staticFinding";
+export * from "./staticFindingSeverity";
+export * from "./vulnerabilityFinding";
+export * from "./vulnerabilityFindingSeverity";

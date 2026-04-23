@@ -6,6 +6,7 @@ import NotFound from "@/pages/not-found";
 
 import { Home } from "@/pages/home";
 import { ScanDetail } from "@/pages/scan-detail";
+import { ScanFindings } from "@/pages/scan-findings";
 import { History } from "@/pages/history";
 
 const queryClient = new QueryClient();
@@ -15,6 +16,7 @@ function Router() {
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/scan/:id" component={ScanDetail} />
+      <Route path="/scan/:id/findings" component={ScanFindings} />
       <Route path="/history" component={History} />
       <Route component={NotFound} />
     </Switch>

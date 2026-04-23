@@ -5,6 +5,7 @@
  * RepoTrust API — codebase trust score system
  * OpenAPI spec version: 0.1.0
  */
+import type { Findings } from "./findings";
 import type { RiskLevel } from "./riskLevel";
 import type { Scanners } from "./scanners";
 import type { ScanSignals } from "./scanSignals";
@@ -24,6 +25,7 @@ export interface Scan {
   riskLevel?: RiskLevel | null;
   signals?: ScanSignals | null;
   scanners?: Scanners | null;
+  findings?: Findings | null;
   factors: ScoreFactor[];
   summary?: string | null;
   errorMessage?: string | null;

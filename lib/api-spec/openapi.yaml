@@ -272,6 +272,94 @@ components:
         staticAnalysis:
           $ref: "#/components/schemas/ScannerInfo"
           nullable: true
+    VulnerabilityFinding:
+      type: object
+      description: A single CVE found in a project dependency
+      properties:
+        id:
+          type: string
+          description: Vulnerability identifier (e.g. CVE-2023-1234, GHSA-xxxx)
+        pkgName:
+          type: string
+        installedVersion:
+          type: string
+          nullable: true
+        fixedVersion:
+          type: string
+          nullable: true
+        severity:
+          type: string
+          enum: [critical, high, medium, low, unknown]
+        title:
+          type: string
+          nullable: true
+        primaryUrl:
+          type: string
+          nullable: true
+          description: Best link to the advisory (NVD, GHSA, vendor)
+        references:
+          type: array
+          items:
+            type: string
+      required: [id, pkgName, severity]
+    SecretFinding:
+      type: object
+      description: A secret/credential discovered in source. Actual secret content is redacted.
+      properties:
+        ruleId:
+          type: string
+        description:
+          type: string
+          nullable: true
+        file:
+          type: string
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        redactedPreview:
+          type: string
+          nullable: true
+          description: A heavily-redacted preview (first 4 chars + asterisks) so users can locate the leak without seeing the secret
+      required: [ruleId, file, startLine, endLine]
+    StaticFinding:
+      type: object
+      description: A static-analysis (Semgrep) finding
+      properties:
+        checkId:
+          type: string
+        message:
+          type: string
+        severity:
+          type: string
+          enum: [info, warning, error]
+        file:
+          type: string
+        startLine:
+          type: integer
+        endLine:
+          type: integer
+        primaryUrl:
+          type: string
+          nullable: true
+          description: Link to rule documentation or advisory
+      required: [checkId, message, severity, file, startLine, endLine]
+    Findings:
+      type: object
+      properties:
+        vulnerabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/VulnerabilityFinding"
+        secrets:
+          type: array
+          items:
+            $ref: "#/components/schemas/SecretFinding"
+        staticIssues:
+          type: array
+          items:
+            $ref: "#/components/schemas/StaticFinding"
+      required: [vulnerabilities, secrets, staticIssues]
     Scan:
       type: object
       properties:
@@ -302,6 +390,9 @@ components:
           nullable: true
         scanners:
           $ref: "#/components/schemas/Scanners"
+          nullable: true
+        findings:
+          $ref: "#/components/schemas/Findings"
           nullable: true
         factors:
           type: array

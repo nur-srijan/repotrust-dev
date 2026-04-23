@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { ScanGauge } from "@/components/scan-gauge";
 import { RiskBadge, SeverityBadge } from "@/components/risk-badge";
 import { Progress } from "@/components/ui/progress";
-import { AlertCircle, ArrowLeft, CheckCircle2, GitCommit, Users, Star, AlertTriangle, FileCode2, Shield, Activity, GitPullRequest, CheckCircle, Beaker } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, GitCommit, Users, Star, AlertTriangle, FileCode2, Shield, Activity, GitPullRequest, CheckCircle, Beaker, ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -124,6 +124,40 @@ export function ScanDetail() {
               </p>
             </Card>
           </div>
+
+          {/* View detailed findings */}
+          {scan.findings &&
+            (scan.findings.vulnerabilities.length > 0 ||
+              scan.findings.secrets.length > 0 ||
+              scan.findings.staticIssues.length > 0) && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/50 px-4 py-3">
+                <div className="flex items-center gap-3 text-sm">
+                  <ListChecks className="w-4 h-4 text-primary" />
+                  <span>
+                    <span className="font-mono font-bold">
+                      {scan.findings.vulnerabilities.length}
+                    </span>{" "}
+                    CVEs ·{" "}
+                    <span className="font-mono font-bold">
+                      {scan.findings.secrets.length}
+                    </span>{" "}
+                    secrets ·{" "}
+                    <span className="font-mono font-bold">
+                      {scan.findings.staticIssues.length}
+                    </span>{" "}
+                    code issues
+                  </span>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setLocation(`/scan/${id}/findings`)}
+                  data-testid="button-view-findings"
+                >
+                  View detailed findings →
+                </Button>
+              </div>
+            )}
 
           {/* Scanner Provenance */}
           {scan.scanners && (scan.scanners.secrets || scan.scanners.dependencies || scan.scanners.staticAnalysis) && (

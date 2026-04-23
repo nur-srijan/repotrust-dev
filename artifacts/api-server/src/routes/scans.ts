@@ -89,6 +89,26 @@ function deriveScanners(rawResults: unknown): {
   return { secrets, dependencies, staticAnalysis };
 }
 
+function deriveFindings(rawResults: unknown): {
+  vulnerabilities: unknown[];
+  secrets: unknown[];
+  staticIssues: unknown[];
+} | null {
+  if (!rawResults || typeof rawResults !== "object") return null;
+  const raw = rawResults as Record<string, unknown>;
+  const readArr = (key: string): unknown[] => {
+    const block = raw[key];
+    if (!block || typeof block !== "object") return [];
+    const findings = (block as Record<string, unknown>).findings;
+    return Array.isArray(findings) ? findings : [];
+  };
+  return {
+    vulnerabilities: readArr("trivy"),
+    secrets: readArr("gitleaks"),
+    staticIssues: readArr("semgrep"),
+  };
+}
+
 function rowToScan(row: ScanRow) {
   return {
     id: row.id,
@@ -101,6 +121,7 @@ function rowToScan(row: ScanRow) {
     riskLevel: row.riskLevel as "low" | "medium" | "high" | "critical" | null,
     signals: row.signals as Record<string, unknown> | null,
     scanners: deriveScanners(row.rawResults),
+    findings: deriveFindings(row.rawResults),
     factors: (row.factors ?? []) as unknown[],
     summary: row.summary,
     errorMessage: row.errorMessage,

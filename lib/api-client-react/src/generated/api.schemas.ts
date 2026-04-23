@@ -118,6 +118,75 @@ export interface Scanners {
   staticAnalysis?: ScannerInfo | null;
 }
 
+export type VulnerabilityFindingSeverity =
+  (typeof VulnerabilityFindingSeverity)[keyof typeof VulnerabilityFindingSeverity];
+
+export const VulnerabilityFindingSeverity = {
+  critical: "critical",
+  high: "high",
+  medium: "medium",
+  low: "low",
+  unknown: "unknown",
+} as const;
+
+/**
+ * A single CVE found in a project dependency
+ */
+export interface VulnerabilityFinding {
+  /** Vulnerability identifier (e.g. CVE-2023-1234, GHSA-xxxx) */
+  id: string;
+  pkgName: string;
+  installedVersion?: string | null;
+  fixedVersion?: string | null;
+  severity: VulnerabilityFindingSeverity;
+  title?: string | null;
+  /** Best link to the advisory (NVD, GHSA, vendor) */
+  primaryUrl?: string | null;
+  references?: string[];
+}
+
+/**
+ * A secret/credential discovered in source. Actual secret content is redacted.
+ */
+export interface SecretFinding {
+  ruleId: string;
+  description?: string | null;
+  file: string;
+  startLine: number;
+  endLine: number;
+  /** A heavily-redacted preview (first 4 chars + asterisks) so users can locate the leak without seeing the secret */
+  redactedPreview?: string | null;
+}
+
+export type StaticFindingSeverity =
+  (typeof StaticFindingSeverity)[keyof typeof StaticFindingSeverity];
+
+export const StaticFindingSeverity = {
+  info: "info",
+  warning: "warning",
+  error: "error",
+} as const;
+
+/**
+ * A static-analysis (Semgrep) finding
+ */
+export interface StaticFinding {
+  checkId: string;
+  message: string;
+  severity: StaticFindingSeverity;
+  file: string;
+  startLine: number;
+  endLine: number;
+  /** Link to rule documentation or advisory */
+  primaryUrl?: string | null;
+}
+
+export interface Findings {
+  vulnerabilities: VulnerabilityFinding[];
+  secrets: SecretFinding[];
+  staticIssues: StaticFinding[];
+}
+
 export interface Scan {
   id: string;
   repoUrl: string;
@@ -131,6 +200,7 @@ export interface Scan {
   riskLevel?: RiskLevel | null;
   signals?: ScanSignals | null;
   scanners?: Scanners | null;
+  findings?: Findings | null;
   factors: ScoreFactor[];
   summary?: string | null;
   errorMessage?: string | null;

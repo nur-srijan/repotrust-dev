@@ -157,6 +157,72 @@ export const GetScanResponse = zod.object({
     })
     .nullish()
     .describe("Which underlying scanners produced each section of the report"),
+  findings: zod
+    .object({
+      vulnerabilities: zod.array(
+        zod
+          .object({
+            id: zod
+              .string()
+              .describe(
+                "Vulnerability identifier (e.g. CVE-2023-1234, GHSA-xxxx)",
+              ),
+            pkgName: zod.string(),
+            installedVersion: zod.string().nullish(),
+            fixedVersion: zod.string().nullish(),
+            severity: zod.enum([
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "unknown",
+            ]),
+            title: zod.string().nullish(),
+            primaryUrl: zod
+              .string()
+              .nullish()
+              .describe("Best link to the advisory (NVD, GHSA, vendor)"),
+            references: zod.array(zod.string()).optional(),
+          })
+          .describe("A single CVE found in a project dependency"),
+      ),
+      secrets: zod.array(
+        zod
+          .object({
+            ruleId: zod.string(),
+            description: zod.string().nullish(),
+            file: zod.string(),
+            startLine: zod.number(),
+            endLine: zod.number(),
+            redactedPreview: zod
+              .string()
+              .nullish()
+              .describe(
+                "A heavily-redacted preview (first 4 chars + asterisks) so users can locate the leak without seeing the secret",
+              ),
+          })
+          .describe(
+            "A secret\/credential discovered in source. Actual secret content is redacted.",
+          ),
+      ),
+      staticIssues: zod.array(
+        zod
+          .object({
+            checkId: zod.string(),
+            message: zod.string(),
+            severity: zod.enum(["info", "warning", "error"]),
+            file: zod.string(),
+            startLine: zod.number(),
+            endLine: zod.number(),
+            primaryUrl: zod
+              .string()
+              .nullish()
+              .describe("Link to rule documentation or advisory"),
+          })
+          .describe("A static-analysis (Semgrep) finding"),
+      ),
+    })
+    .nullish(),
   factors: zod.array(
     zod
       .object({
