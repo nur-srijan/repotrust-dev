@@ -6,6 +6,11 @@ import { logger } from "./lib/logger";
 
 const app: Express = express();
 
+// Behind the Replit proxy: trust the X-Forwarded-* headers from the single
+// upstream hop so req.ip reflects the real client IP (used by the per-IP
+// rate limiter on /api/scans).
+app.set("trust proxy", 1);
+
 app.use(
   pinoHttp({
     logger,
