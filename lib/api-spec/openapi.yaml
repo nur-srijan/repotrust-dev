@@ -40,6 +40,11 @@ paths:
             minimum: 1
             maximum: 100
             default: 20
+        - in: query
+          name: repoFullName
+          description: Filter scans to only those for a specific repo (owner/repo)
+          schema:
+            type: string
       responses:
         "200":
           description: List of scans

@@ -28,6 +28,10 @@ export const ListScansQueryParams = zod.object({
     .min(1)
     .max(listScansQueryLimitMax)
     .default(listScansQueryLimitDefault),
+  repoFullName: zod.coerce
+    .string()
+    .optional()
+    .describe("Filter scans to only those for a specific repo (owner\/repo)"),
 });
 
 export const ListScansResponseItem = zod.object({

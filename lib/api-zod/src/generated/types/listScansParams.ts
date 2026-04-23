@@ -12,4 +12,8 @@ export type ListScansParams = {
    * @maximum 100
    */
   limit?: number;
+  /**
+   * Filter scans to only those for a specific repo (owner/repo)
+   */
+  repoFullName?: string;
 };

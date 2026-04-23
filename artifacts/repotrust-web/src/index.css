@@ -326,3 +326,39 @@
     inset: -1px;
   }
 }
+@media print {
+  body {
+    background: white !important;
+    color: black !important;
+  }
+  /* Hide nav, footer, buttons, and anything explicitly marked print:hidden */
+  header, nav, footer, .print\:hidden,
+  [data-testid="button-export"],
+  [data-testid="button-rescan"] {
+    display: none !important;
+  }
+  /* Force all colors readable on white paper */
+  *, *::before, *::after {
+    color: black !important;
+    background: white !important;
+    border-color: #ccc !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+  a, a:visited {
+    color: #1a4fbf !important;
+    text-decoration: underline;
+  }
+  /* Avoid breaking cards across pages where possible */
+  .rounded-xl, .rounded-lg {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  /* Remove dark accents */
+  .bg-card, .bg-muted, .bg-primary\/5 {
+    background: white !important;
+  }
+  /* Ensure links wrap so URLs do not overflow */
+  a { word-break: break-word; }
+}
+

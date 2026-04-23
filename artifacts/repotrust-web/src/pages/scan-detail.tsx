@@ -1,17 +1,26 @@
 import { useLocation, useParams } from "wouter";
-import { useGetScan, getGetScanQueryKey, type ScannerInfo } from "@workspace/api-client-react";
+import { useGetScan, getGetScanQueryKey, useCreateScan, type ScannerInfo } from "@workspace/api-client-react";
 import { Layout } from "@/components/layout";
 import { Card } from "@/components/ui/card";
 import { ScanGauge } from "@/components/scan-gauge";
 import { RiskBadge, SeverityBadge } from "@/components/risk-badge";
 import { Progress } from "@/components/ui/progress";
-import { AlertCircle, ArrowLeft, CheckCircle2, GitCommit, Users, Star, AlertTriangle, FileCode2, Shield, Activity, GitPullRequest, CheckCircle, Beaker, ListChecks } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, GitCommit, Users, Star, AlertTriangle, FileCode2, Shield, Activity, GitPullRequest, CheckCircle, Beaker, ListChecks, RefreshCcw, Download, Printer, FileJson, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { ScoreSparkline } from "@/components/score-sparkline";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useToast } from "@/hooks/use-toast";
 
 export function ScanDetail() {
   const params = useParams();
   const [, setLocation] = useLocation();
+  const { toast } = useToast();
   const id = params.id!;
 
   const { data: scan, isLoading, isError } = useGetScan(id, {
@@ -24,6 +33,54 @@ export function ScanDetail() {
       }
     }
   });
+
+  const createScan = useCreateScan({
+    mutation: {
+      onSuccess: (created) => {
+        toast({
+          title: "Re-scan started",
+          description: "Running a fresh analysis…",
+        });
+        setLocation(`/scan/${created.id}`);
+      },
+      onError: (err: unknown) => {
+        const msg =
+          err && typeof err === "object" && "message" in err
+            ? String((err as { message: unknown }).message)
+            : "Could not start a new scan.";
+        toast({
+          title: "Re-scan failed",
+          description: msg,
+          variant: "destructive",
+        });
+      },
+    },
+  });
+
+  const handleRescan = () => {
+    if (!scan) return;
+    createScan.mutate({ data: { repoUrl: scan.repoUrl } });
+  };
+
+  const handleExportJson = () => {
+    if (!scan) return;
+    const blob = new Blob([JSON.stringify(scan, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const safeName = (scan.repoFullName || "scan").replace(/[^a-z0-9_.-]/gi, "_");
+    a.download = `${safeName}-${scan.id.slice(0, 8)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
 
   if (isLoading) {
     return (
@@ -66,16 +123,49 @@ export function ScanDetail() {
         </button>
       </div>
 
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex items-start justify-between gap-4 mb-8 flex-wrap">
         <div>
           <h1 className="text-2xl md:text-3xl font-black font-mono tracking-tight">{repoName}</h1>
           <a href={scan.repoUrl} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline font-mono">
             {scan.repoUrl}
           </a>
         </div>
-        {!isRunning && !isFailed && scan.riskLevel && (
-          <RiskBadge risk={scan.riskLevel} className="text-sm px-4 py-1" />
-        )}
+        <div className="flex items-center gap-3 flex-wrap">
+          {!isRunning && !isFailed && scan.riskLevel && (
+            <RiskBadge risk={scan.riskLevel} className="text-sm px-4 py-1" />
+          )}
+          <div className="flex items-center gap-2 print:hidden">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRescan}
+              disabled={createScan.isPending || isRunning}
+              data-testid="button-rescan"
+            >
+              <RefreshCcw
+                className={`w-4 h-4 mr-2 ${createScan.isPending ? "animate-spin" : ""}`}
+              />
+              {createScan.isPending ? "Starting…" : "Re-scan"}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" data-testid="button-export">
+                  <Download className="w-4 h-4 mr-2" />
+                  Export
+                  <ChevronDown className="w-3 h-3 ml-1 opacity-60" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={handleExportJson} data-testid="export-json">
+                  <FileJson className="w-4 h-4 mr-2" /> Download JSON
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={handlePrint} data-testid="export-pdf">
+                  <Printer className="w-4 h-4 mr-2" /> Print / Save as PDF
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
       </div>
 
       {isRunning && (
@@ -124,6 +214,14 @@ export function ScanDetail() {
               </p>
             </Card>
           </div>
+
+          {/* Score history (only renders when 2+ scans exist for this repo) */}
+          {scan.repoFullName && (
+            <ScoreSparkline
+              repoFullName={scan.repoFullName}
+              currentScanId={scan.id}
+            />
+          )}
 
           {/* View detailed findings */}
           {scan.findings &&

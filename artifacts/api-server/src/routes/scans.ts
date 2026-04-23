@@ -150,9 +150,12 @@ router.get("/scans", async (req, res) => {
     return;
   }
   const limit = parsed.data.limit ?? 20;
-  const rows = await db
-    .select()
-    .from(scansTable)
+  const repoFullName = parsed.data.repoFullName;
+  const baseQuery = db.select().from(scansTable);
+  const filtered = repoFullName
+    ? baseQuery.where(eq(scansTable.repoFullName, repoFullName))
+    : baseQuery;
+  const rows = await filtered
     .orderBy(desc(scansTable.createdAt))
     .limit(limit);
   const out = rows.map(rowToSummary).map((s) => ListScansResponseItem.parse(s));
