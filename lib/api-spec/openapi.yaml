@@ -46,6 +46,8 @@ paths:
           schema:
             type: string
       responses:
+        "401":
+          description: Not authenticated
         "200":
           description: List of scans
           content:
@@ -90,12 +92,59 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Scan"
+        "401":
+          description: Not authenticated
         "404":
           description: Not found
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /me/github-token:
+    get:
+      operationId: getMyGithubToken
+      tags: [me]
+      summary: Get the current user's saved GitHub token status
+      description: Returns whether a GitHub token is configured and its GitHub login, but never the token itself.
+      responses:
+        "200":
+          description: Token status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GithubTokenStatus"
+        "401":
+          description: Not authenticated
+    put:
+      operationId: setMyGithubToken
+      tags: [me]
+      summary: Save a GitHub personal access token for the current user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GithubTokenBody"
+      responses:
+        "200":
+          description: Token saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GithubTokenStatus"
+        "400":
+          description: Invalid token
+        "401":
+          description: Not authenticated
+    delete:
+      operationId: deleteMyGithubToken
+      tags: [me]
+      summary: Remove the saved GitHub token for the current user
+      responses:
+        "204":
+          description: Token removed
+        "401":
+          description: Not authenticated
 components:
   schemas:
     HealthStatus:
@@ -117,10 +166,32 @@ components:
       properties:
         repoUrl:
           type: string
-          description: Public GitHub repository URL
+          description: GitHub repository URL (public or private - private requires configured GitHub token)
           example: "https://github.com/expressjs/express"
       required:
         - repoUrl
+    GithubTokenStatus:
+      type: object
+      properties:
+        connected:
+          type: boolean
+        githubLogin:
+          type: string
+          nullable: true
+        updatedAt:
+          type: string
+          nullable: true
+      required:
+        - connected
+    GithubTokenBody:
+      type: object
+      properties:
+        token:
+          type: string
+          description: GitHub personal access token with `repo` scope
+          minLength: 10
+      required:
+        - token
     ScanStatus:
       type: string
       enum: [pending, running, complete, failed]

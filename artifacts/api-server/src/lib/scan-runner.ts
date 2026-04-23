@@ -1,11 +1,29 @@
-import { db, scansTable } from "@workspace/db";
+import { db, scansTable, userTokensTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { logger } from "./logger";
 import { performScan, parseRepoUrl } from "./scanner";
 import { computeScore } from "./scoring";
 import { releaseScanSlot } from "./scan-concurrency";
 
-export async function runScanJob(scanId: string, repoUrl: string) {
+async function getUserGithubToken(userId: string): Promise<string | null> {
+  try {
+    const rows = await db
+      .select()
+      .from(userTokensTable)
+      .where(eq(userTokensTable.userId, userId))
+      .limit(1);
+    return rows[0]?.githubToken ?? null;
+  } catch (err) {
+    logger.warn({ err, userId }, "getUserGithubToken failed");
+    return null;
+  }
+}
+
+export async function runScanJob(
+  scanId: string,
+  repoUrl: string,
+  userId: string | null,
+) {
   const update = async (patch: Record<string, unknown>) => {
     try {
       await db.update(scansTable).set(patch).where(eq(scansTable.id, scanId));
@@ -37,7 +55,8 @@ export async function runScanJob(scanId: string, repoUrl: string) {
       await update({ currentStage: stage, progress });
     };
 
-    const artifacts = await performScan(coords, reporter);
+    const authToken = userId ? await getUserGithubToken(userId) : null;
+    const artifacts = await performScan(coords, reporter, authToken);
     const result = computeScore(artifacts.signals);
 
     await update({
@@ -51,6 +70,7 @@ export async function runScanJob(scanId: string, repoUrl: string) {
       summary: result.summary,
       rawResults: artifacts.raw,
       repoFullName: artifacts.meta?.fullName ?? `${coords.owner}/${coords.repo}`,
+      isPrivate: artifacts.meta?.isPrivate ? "true" : "false",
       completedAt: new Date(),
     });
   } catch (err) {

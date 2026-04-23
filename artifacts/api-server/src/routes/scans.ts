@@ -1,7 +1,7 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { db, scansTable, type ScanRow } from "@workspace/db";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, and } from "drizzle-orm";
 import {
   CreateScanBody,
   GetScanResponse,
@@ -11,6 +11,7 @@ import {
 import { runScanJob } from "../lib/scan-runner";
 import { parseRepoUrl } from "../lib/scanner";
 import { createRateLimiter } from "../middlewares/rate-limit";
+import { requireAuth, optionalAuth, type AuthedRequest } from "../middlewares/requireAuth";
 import {
   getActiveScanCount,
   getMaxConcurrentScans,
@@ -143,7 +144,7 @@ function rowToSummary(row: ScanRow) {
   };
 }
 
-router.get("/scans", async (req, res) => {
+router.get("/scans", requireAuth, async (req: AuthedRequest, res: Response) => {
   const parsed = ListScansQueryParams.safeParse(req.query);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid query parameters" });
@@ -151,84 +152,104 @@ router.get("/scans", async (req, res) => {
   }
   const limit = parsed.data.limit ?? 20;
   const repoFullName = parsed.data.repoFullName;
-  const baseQuery = db.select().from(scansTable);
-  const filtered = repoFullName
-    ? baseQuery.where(eq(scansTable.repoFullName, repoFullName))
-    : baseQuery;
-  const rows = await filtered
+  const userFilter = eq(scansTable.userId, req.userId!);
+  const where = repoFullName
+    ? and(userFilter, eq(scansTable.repoFullName, repoFullName))
+    : userFilter;
+  const rows = await db
+    .select()
+    .from(scansTable)
+    .where(where)
     .orderBy(desc(scansTable.createdAt))
     .limit(limit);
   const out = rows.map(rowToSummary).map((s) => ListScansResponseItem.parse(s));
   res.json(out);
 });
 
-router.post("/scans", scanCreateLimiter, async (req, res) => {
-  const parsed = CreateScanBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "Invalid request body" });
-    return;
-  }
-  const coords = parseRepoUrl(parsed.data.repoUrl);
-  if (!coords) {
-    res
-      .status(400)
-      .json({ error: "Could not parse the GitHub repository URL." });
-    return;
-  }
+router.post(
+  "/scans",
+  optionalAuth,
+  scanCreateLimiter,
+  async (req: AuthedRequest, res: Response) => {
+    const parsed = CreateScanBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid request body" });
+      return;
+    }
+    const coords = parseRepoUrl(parsed.data.repoUrl);
+    if (!coords) {
+      res
+        .status(400)
+        .json({ error: "Could not parse the GitHub repository URL." });
+      return;
+    }
 
-  if (!tryAcquireScanSlot()) {
-    res.setHeader("Retry-After", "30");
-    res.status(429).json({
-      error:
-        "The scanner is busy running other jobs. Please retry in a few moments.",
-      activeScans: getActiveScanCount(),
-      maxConcurrentScans: getMaxConcurrentScans(),
-      retryAfterSeconds: 30,
-    });
-    return;
-  }
+    if (!tryAcquireScanSlot()) {
+      res.setHeader("Retry-After", "30");
+      res.status(429).json({
+        error:
+          "The scanner is busy running other jobs. Please retry in a few moments.",
+        activeScans: getActiveScanCount(),
+        maxConcurrentScans: getMaxConcurrentScans(),
+        retryAfterSeconds: 30,
+      });
+      return;
+    }
 
-  const id = randomUUID();
-  const now = new Date();
-  let row: ScanRow;
-  try {
-    const inserted = await db
-      .insert(scansTable)
-      .values({
-        id,
-        repoUrl: parsed.data.repoUrl,
-        repoFullName: `${coords.owner}/${coords.repo}`,
-        status: "pending",
-        progress: 0,
-        currentStage: "Queued",
-        factors: [],
-        createdAt: now,
-      })
-      .returning();
-    row = inserted[0];
-  } catch (err) {
-    releaseScanSlot();
-    throw err;
-  }
-  // Fire-and-forget; the runner releases its concurrency slot in finally.
-  void runScanJob(id, parsed.data.repoUrl);
-  const payload = GetScanResponse.parse(rowToScan(row));
-  res.status(201).json(payload);
-});
+    const id = randomUUID();
+    const now = new Date();
+    let row: ScanRow;
+    try {
+      const inserted = await db
+        .insert(scansTable)
+        .values({
+          id,
+          userId: req.userId ?? null,
+          repoUrl: parsed.data.repoUrl,
+          repoFullName: `${coords.owner}/${coords.repo}`,
+          status: "pending",
+          progress: 0,
+          currentStage: "Queued",
+          factors: [],
+          createdAt: now,
+        })
+        .returning();
+      row = inserted[0];
+    } catch (err) {
+      releaseScanSlot();
+      throw err;
+    }
+    // Fire-and-forget; the runner releases its concurrency slot in finally.
+    void runScanJob(id, parsed.data.repoUrl, req.userId ?? null);
+    const payload = GetScanResponse.parse(rowToScan(row));
+    res.status(201).json(payload);
+  },
+);
 
-router.get("/scans/:id", async (req, res) => {
-  const id = String(req.params.id ?? "");
-  const rows = await db
-    .select()
-    .from(scansTable)
-    .where(eq(scansTable.id, id))
-    .limit(1);
-  if (rows.length === 0) {
-    res.status(404).json({ error: "Scan not found" });
-    return;
-  }
-  const payload = GetScanResponse.parse(rowToScan(rows[0]));
-  res.json(payload);
-});
+router.get(
+  "/scans/:id",
+  optionalAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const id = String(req.params.id ?? "");
+    const rows = await db
+      .select()
+      .from(scansTable)
+      .where(eq(scansTable.id, id))
+      .limit(1);
+    if (rows.length === 0) {
+      res.status(404).json({ error: "Scan not found" });
+      return;
+    }
+    const row = rows[0];
+    // Anonymous scans (userId=null) are viewable by anyone with the link.
+    // User-owned scans are only viewable by the owner.
+    if (row.userId && row.userId !== req.userId) {
+      res.status(404).json({ error: "Scan not found" });
+      return;
+    }
+    const payload = GetScanResponse.parse(rowToScan(row));
+    res.json(payload);
+  },
+);
 
 export default router;

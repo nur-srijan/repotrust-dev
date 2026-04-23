@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, readFile, readdir, stat } from "node:fs/promises";
+import { mkdtemp, rm, readFile, readdir, stat, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { logger } from "./logger";
@@ -15,6 +15,7 @@ export type RepoMeta = {
   hasLicense: boolean;
   ownerLogin: string | null;
   repoName: string | null;
+  isPrivate: boolean;
 };
 
 export type GhSignals = {
@@ -53,13 +54,13 @@ type RunResult = { code: number; stdout: string; stderr: string };
 function run(
   cmd: string,
   args: string[],
-  opts: { cwd?: string; timeoutMs?: number } = {},
+  opts: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
 ): Promise<RunResult> {
   return new Promise((resolve) => {
     let settled = false;
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
-      env: process.env,
+      env: opts.env ?? process.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -125,14 +126,21 @@ async function getToolVersion(cmd: string): Promise<string | null> {
   return version;
 }
 
+function authHeaders(authToken?: string | null): Record<string, string> {
+  const h: Record<string, string> = { "User-Agent": "RepoTrust-Scanner" };
+  if (authToken) h.Authorization = `Bearer ${authToken}`;
+  return h;
+}
+
 export async function fetchRepoMeta(
   coords: RepoCoords,
+  authToken?: string | null,
 ): Promise<RepoMeta | null> {
   try {
     const r = await fetch(
       `https://api.github.com/repos/${coords.owner}/${coords.repo}`,
       {
-        headers: { "User-Agent": "RepoTrust-Scanner" },
+        headers: authHeaders(authToken),
       },
     );
     if (!r.ok) {
@@ -157,6 +165,7 @@ export async function fetchRepoMeta(
           | string
           | undefined) ?? null,
       repoName: (data.name as string) ?? null,
+      isPrivate: Boolean(data.private),
     };
   } catch (err) {
     logger.warn({ err }, "fetchRepoMeta failed");
@@ -166,6 +175,7 @@ export async function fetchRepoMeta(
 
 export async function fetchGitHubSignals(
   coords: RepoCoords,
+  authToken?: string | null,
 ): Promise<GhSignals> {
   // Recent commits — used for last commit recency and a contributor sample.
   let lastCommitDays = 9999;
@@ -175,7 +185,7 @@ export async function fetchGitHubSignals(
   try {
     const r = await fetch(
       `https://api.github.com/repos/${coords.owner}/${coords.repo}/commits?per_page=100`,
-      { headers: { "User-Agent": "RepoTrust-Scanner" } },
+      { headers: authHeaders(authToken) },
     );
     if (r.ok) {
       const arr = (await r.json()) as Array<{
@@ -208,7 +218,7 @@ export async function fetchGitHubSignals(
   try {
     const r = await fetch(
       `https://api.github.com/repos/${coords.owner}/${coords.repo}/contributors?per_page=100&anon=1`,
-      { headers: { "User-Agent": "RepoTrust-Scanner" } },
+      { headers: authHeaders(authToken) },
     );
     if (r.ok) {
       const arr = (await r.json()) as Array<{ contributions?: number }>;
@@ -256,14 +266,74 @@ export async function fetchGitHubSignals(
   };
 }
 
+// Remove any credentials that may have leaked into git stderr (e.g. in a URL),
+// and clip to a manageable size for log storage.
+function sanitizeGitStderr(stderr: string): string {
+  const redacted = stderr
+    // Redact user:password in URLs
+    .replace(/(https?:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[REDACTED]@")
+    // Redact bare user/token-only forms
+    .replace(/(https?:\/\/)[A-Za-z0-9._~-]+@/gi, "$1[REDACTED]@");
+  return redacted.slice(0, 500);
+}
+
+// Write a temp GIT_ASKPASS helper that prints the token. Using GIT_ASKPASS
+// means the PAT never appears in process args or the clone URL, so it can't
+// leak through `ps`, core dumps, or git's own error messages.
+async function createAskpassHelper(token: string): Promise<{ helperPath: string; dir: string }> {
+  const dir = await mkdtemp(path.join(tmpdir(), "repotrust-auth-"));
+  const helperPath = path.join(dir, "askpass.sh");
+  await writeFile(helperPath, `#!/bin/sh\nprintf '%s' "$REPOTRUST_GIT_TOKEN"\n`, {
+    encoding: "utf8",
+    mode: 0o700,
+  });
+  await chmod(helperPath, 0o700);
+  return { helperPath, dir };
+}
+
+async function runGitClone(
+  args: string[],
+  authToken?: string | null,
+): Promise<RunResult> {
+  if (!authToken) {
+    // Anonymous clone: use the ambient environment. We only set
+    // GIT_TERMINAL_PROMPT=0 to ensure git fails fast instead of hanging on
+    // credential prompts if a repo requires auth.
+    return run("git", args, {
+      timeoutMs: 90_000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+  }
+  // Authenticated clone: funnel the PAT through GIT_ASKPASS so it never
+  // appears in argv, the clone URL, or git's stderr.
+  const helper = await createAskpassHelper(authToken);
+  try {
+    return await run("git", args, {
+      timeoutMs: 90_000,
+      env: {
+        ...process.env,
+        GIT_ASKPASS: helper.helperPath,
+        GIT_TERMINAL_PROMPT: "0",
+        REPOTRUST_GIT_TOKEN: authToken,
+      },
+    });
+  } finally {
+    await rm(helper.dir, { recursive: true, force: true });
+  }
+}
+
 async function shallowClone(
   coords: RepoCoords,
   defaultBranch: string,
+  authToken?: string | null,
 ): Promise<string | null> {
   const dir = await mkdtemp(path.join(tmpdir(), "repotrust-"));
-  const url = `https://github.com/${coords.owner}/${coords.repo}.git`;
-  const r = await run(
-    "git",
+  // With GIT_ASKPASS, embed only a username (x-access-token) in the URL so git
+  // prompts for the password and the helper supplies the PAT. No secrets are
+  // passed via argv.
+  const userPrefix = authToken ? "x-access-token@" : "";
+  const url = `https://${userPrefix}github.com/${coords.owner}/${coords.repo}.git`;
+  const r = await runGitClone(
     [
       "clone",
       "--depth",
@@ -274,23 +344,19 @@ async function shallowClone(
       url,
       dir,
     ],
-    { timeoutMs: 90_000 },
+    authToken,
   );
   if (r.code === 0) return dir;
   logger.warn(
-    { code: r.code, stderr: r.stderr.slice(0, 500), branch: defaultBranch },
+    { code: r.code, stderr: sanitizeGitStderr(r.stderr), branch: defaultBranch },
     "git clone with explicit branch failed; retrying with repo default",
   );
   await rm(dir, { recursive: true, force: true });
   const dir2 = await mkdtemp(path.join(tmpdir(), "repotrust-"));
-  const r2 = await run(
-    "git",
-    ["clone", "--depth", "1", url, dir2],
-    { timeoutMs: 90_000 },
-  );
+  const r2 = await runGitClone(["clone", "--depth", "1", url, dir2], authToken);
   if (r2.code !== 0) {
     logger.warn(
-      { code: r2.code, stderr: r2.stderr.slice(0, 500) },
+      { code: r2.code, stderr: sanitizeGitStderr(r2.stderr) },
       "git clone fallback failed",
     );
     await rm(dir2, { recursive: true, force: true });
@@ -863,22 +929,25 @@ export type StageReporter = (
 export async function performScan(
   coords: RepoCoords,
   report: StageReporter,
+  authToken?: string | null,
 ): Promise<ScanArtifacts> {
   const raw: Record<string, unknown> = {};
 
   await report("Fetching repository metadata", 10);
-  const meta = await fetchRepoMeta(coords);
+  const meta = await fetchRepoMeta(coords, authToken);
 
   await report("Analyzing repository activity", 25);
-  const gh = await fetchGitHubSignals(coords);
+  const gh = await fetchGitHubSignals(coords, authToken);
   raw.github = gh;
 
   await report("Cloning repository", 40);
   const branch = meta?.defaultBranch ?? "main";
-  const repoDir = await shallowClone(coords, branch);
+  const repoDir = await shallowClone(coords, branch, authToken);
   if (!repoDir) {
     throw new Error(
-      "Failed to clone repository — verify the URL is a public GitHub repo.",
+      meta?.isPrivate
+        ? "Failed to clone this private repository. Check that your saved GitHub token has `repo` scope and access to this repo."
+        : "Failed to clone repository — verify the URL is a public GitHub repo, or add a GitHub token if it is private.",
     );
   }
 

@@ -14,8 +14,22 @@ export interface ErrorResponse {
 }
 
 export interface ScanRequest {
-  /** Public GitHub repository URL */
+  /** GitHub repository URL (public or private - private requires configured GitHub token) */
   repoUrl: string;
+}
+
+export interface GithubTokenStatus {
+  connected: boolean;
+  githubLogin?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface GithubTokenBody {
+  /**
+   * GitHub personal access token with `repo` scope
+   * @minLength 10
+   */
+  token: string;
 }
 
 export type ScanStatus = (typeof ScanStatus)[keyof typeof ScanStatus];

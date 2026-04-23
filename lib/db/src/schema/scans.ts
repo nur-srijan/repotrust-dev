@@ -8,8 +8,10 @@ import {
 
 export const scansTable = pgTable("scans", {
   id: text("id").primaryKey(),
+  userId: text("user_id"),
   repoUrl: text("repo_url").notNull(),
   repoFullName: text("repo_full_name"),
+  isPrivate: text("is_private").notNull().default("false"),
   status: text("status").notNull().default("pending"),
   progress: integer("progress").notNull().default(0),
   currentStage: text("current_stage"),
@@ -26,5 +28,19 @@ export const scansTable = pgTable("scans", {
   completedAt: timestamp("completed_at", { withTimezone: true }),
 });
 
+export const userTokensTable = pgTable("user_tokens", {
+  userId: text("user_id").primaryKey(),
+  githubToken: text("github_token").notNull(),
+  githubLogin: text("github_login"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export type ScanRow = typeof scansTable.$inferSelect;
 export type InsertScanRow = typeof scansTable.$inferInsert;
+export type UserTokenRow = typeof userTokensTable.$inferSelect;
+export type InsertUserTokenRow = typeof userTokensTable.$inferInsert;

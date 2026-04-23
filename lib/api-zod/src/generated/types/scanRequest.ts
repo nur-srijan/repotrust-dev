@@ -7,6 +7,6 @@
  */
 
 export interface ScanRequest {
-  /** Public GitHub repository URL */
+  /** GitHub repository URL (public or private - private requires configured GitHub token) */
   repoUrl: string;
 }

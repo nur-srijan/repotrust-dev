@@ -27,6 +27,8 @@ pnpm workspace monorepo using TypeScript. Each package manages its own dependenc
 See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details.
 
 ## Recent Updates (2026-04-23)
+- **Multi-user auth (Clerk)**: Clerk identity protects `/history`, `/settings`, and `GET /api/scans` (list) + `/api/me/*`. Anonymous users can still scan public repos — `POST /api/scans` and `GET /api/scans/:id` use `optionalAuth`; anon scans have `userId=null` and are NOT saved to any user's history. Auth users only see their own scans; an owned scan cannot be viewed by another auth user.
+- **Per-user GitHub PAT**: Users paste a GitHub PAT in `/settings`, validated via GitHub API (requires `repo` scope); stored in `user_tokens`. Scan runner fetches the PAT when the scan owner has one and passes it to git clone via a temp `GIT_ASKPASS` helper (token NEVER appears in argv, clone URL, or git stderr). Stderr is sanitized to redact any credential-bearing URLs before logging.
 - **Report export**: Scan detail page has an Export menu — Download JSON (sanitized filename) and Print / Save as PDF (uses `window.print()` plus `@media print` styles in `src/index.css` to hide nav/buttons and force a paper-friendly theme).
 - **One-click re-scan**: Re-scan button on scan detail POSTs to `/api/scans` with the same repo URL, shows toast feedback, and redirects to the new scan.
 - **Score history per repo**: `GET /api/scans` accepts a `repoFullName` query param. New `ScoreSparkline` component (recharts) renders on scan detail when ≥2 completed scans exist for the repo. Includes accessible pill list of all scans for keyboard navigation.

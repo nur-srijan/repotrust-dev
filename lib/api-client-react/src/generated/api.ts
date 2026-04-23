@@ -18,6 +18,8 @@ import type {
 
 import type {
   ErrorResponse,
+  GithubTokenBody,
+  GithubTokenStatus,
   HealthStatus,
   ListScansParams,
   Scan,
@@ -146,7 +148,7 @@ export const getListScansQueryKey = (params?: ListScansParams) => {
 
 export const getListScansQueryOptions = <
   TData = Awaited<ReturnType<typeof listScans>>,
-  TError = ErrorType<unknown>,
+  TError = ErrorType<void>,
 >(
   params?: ListScansParams,
   options?: {
@@ -176,7 +178,7 @@ export const getListScansQueryOptions = <
 export type ListScansQueryResult = NonNullable<
   Awaited<ReturnType<typeof listScans>>
 >;
-export type ListScansQueryError = ErrorType<unknown>;
+export type ListScansQueryError = ErrorType<void>;
 
 /**
  * @summary List recent scans
@@ -184,7 +186,7 @@ export type ListScansQueryError = ErrorType<unknown>;
 
 export function useListScans<
   TData = Awaited<ReturnType<typeof listScans>>,
-  TError = ErrorType<unknown>,
+  TError = ErrorType<void>,
 >(
   params?: ListScansParams,
   options?: {
@@ -315,7 +317,7 @@ export const getGetScanQueryKey = (id: string) => {
 
 export const getGetScanQueryOptions = <
   TData = Awaited<ReturnType<typeof getScan>>,
-  TError = ErrorType<ErrorResponse>,
+  TError = ErrorType<void | ErrorResponse>,
 >(
   id: string,
   options?: {
@@ -344,7 +346,7 @@ export const getGetScanQueryOptions = <
 export type GetScanQueryResult = NonNullable<
   Awaited<ReturnType<typeof getScan>>
 >;
-export type GetScanQueryError = ErrorType<ErrorResponse>;
+export type GetScanQueryError = ErrorType<void | ErrorResponse>;
 
 /**
  * @summary Get scan by id
@@ -352,7 +354,7 @@ export type GetScanQueryError = ErrorType<ErrorResponse>;
 
 export function useGetScan<
   TData = Awaited<ReturnType<typeof getScan>>,
-  TError = ErrorType<ErrorResponse>,
+  TError = ErrorType<void | ErrorResponse>,
 >(
   id: string,
   options?: {
@@ -368,3 +370,246 @@ export function useGetScan<
 
   return { ...query, queryKey: queryOptions.queryKey };
 }
+
+/**
+ * Returns whether a GitHub token is configured and its GitHub login, but never the token itself.
+ * @summary Get the current user's saved GitHub token status
+ */
+export const getGetMyGithubTokenUrl = () => {
+  return `/api/me/github-token`;
+};
+
+export const getMyGithubToken = async (
+  options?: RequestInit,
+): Promise<GithubTokenStatus> => {
+  return customFetch<GithubTokenStatus>(getGetMyGithubTokenUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetMyGithubTokenQueryKey = () => {
+  return [`/api/me/github-token`] as const;
+};
+
+export const getGetMyGithubTokenQueryOptions = <
+  TData = Awaited<ReturnType<typeof getMyGithubToken>>,
+  TError = ErrorType<void>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getMyGithubToken>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetMyGithubTokenQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getMyGithubToken>>
+  > = ({ signal }) => getMyGithubToken({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getMyGithubToken>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetMyGithubTokenQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getMyGithubToken>>
+>;
+export type GetMyGithubTokenQueryError = ErrorType<void>;
+
+/**
+ * @summary Get the current user's saved GitHub token status
+ */
+
+export function useGetMyGithubToken<
+  TData = Awaited<ReturnType<typeof getMyGithubToken>>,
+  TError = ErrorType<void>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getMyGithubToken>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetMyGithubTokenQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Save a GitHub personal access token for the current user
+ */
+export const getSetMyGithubTokenUrl = () => {
+  return `/api/me/github-token`;
+};
+
+export const setMyGithubToken = async (
+  githubTokenBody: GithubTokenBody,
+  options?: RequestInit,
+): Promise<GithubTokenStatus> => {
+  return customFetch<GithubTokenStatus>(getSetMyGithubTokenUrl(), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(githubTokenBody),
+  });
+};
+
+export const getSetMyGithubTokenMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof setMyGithubToken>>,
+    TError,
+    { data: BodyType<GithubTokenBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof setMyGithubToken>>,
+  TError,
+  { data: BodyType<GithubTokenBody> },
+  TContext
+> => {
+  const mutationKey = ["setMyGithubToken"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof setMyGithubToken>>,
+    { data: BodyType<GithubTokenBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return setMyGithubToken(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SetMyGithubTokenMutationResult = NonNullable<
+  Awaited<ReturnType<typeof setMyGithubToken>>
+>;
+export type SetMyGithubTokenMutationBody = BodyType<GithubTokenBody>;
+export type SetMyGithubTokenMutationError = ErrorType<void>;
+
+/**
+ * @summary Save a GitHub personal access token for the current user
+ */
+export const useSetMyGithubToken = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof setMyGithubToken>>,
+    TError,
+    { data: BodyType<GithubTokenBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof setMyGithubToken>>,
+  TError,
+  { data: BodyType<GithubTokenBody> },
+  TContext
+> => {
+  return useMutation(getSetMyGithubTokenMutationOptions(options));
+};
+
+/**
+ * @summary Remove the saved GitHub token for the current user
+ */
+export const getDeleteMyGithubTokenUrl = () => {
+  return `/api/me/github-token`;
+};
+
+export const deleteMyGithubToken = async (
+  options?: RequestInit,
+): Promise<void> => {
+  return customFetch<void>(getDeleteMyGithubTokenUrl(), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteMyGithubTokenMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteMyGithubToken>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteMyGithubToken>>,
+  TError,
+  void,
+  TContext
+> => {
+  const mutationKey = ["deleteMyGithubToken"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteMyGithubToken>>,
+    void
+  > = () => {
+    return deleteMyGithubToken(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteMyGithubTokenMutationResult = NonNullable<
+  Awaited<ReturnType<typeof deleteMyGithubToken>>
+>;
+
+export type DeleteMyGithubTokenMutationError = ErrorType<void>;
+
+/**
+ * @summary Remove the saved GitHub token for the current user
+ */
+export const useDeleteMyGithubToken = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteMyGithubToken>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof deleteMyGithubToken>>,
+  TError,
+  void,
+  TContext
+> => {
+  return useMutation(getDeleteMyGithubTokenMutationOptions(options));
+};

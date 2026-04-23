@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { useCreateScan, useListScans, getListScansQueryKey } from "@workspace/api-client-react";
+import { Show, useAuth } from "@clerk/react";
 import { Layout } from "@/components/layout";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Search, ArrowRight, ShieldAlert, GitBranch, Activity, Clock, ShieldCheck } from "lucide-react";
 import { RiskBadge } from "@/components/risk-badge";
 import { formatDistanceToNow } from "date-fns";
@@ -14,9 +14,18 @@ export function Home() {
   const [repoUrl, setRepoUrl] = useState("");
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
-  
+  const { isSignedIn } = useAuth();
+
   const createScan = useCreateScan();
-  const { data: recentScans, isLoading } = useListScans({ limit: 3 });
+  const { data: recentScans, isLoading } = useListScans(
+    { limit: 3 },
+    {
+      query: {
+        queryKey: getListScansQueryKey({ limit: 3 }),
+        enabled: !!isSignedIn,
+      },
+    },
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,13 +80,18 @@ export function Home() {
               size="lg" 
               className="h-14 rounded-none px-8 font-bold tracking-wide"
               disabled={createScan.isPending}
+              data-testid="button-scan"
             >
-              {createScan.isPending ? "INITIATING..." : "SCAN REPO"}
-              {!createScan.isPending && <ArrowRight className="w-4 h-4 ml-2" />}
+              {createScan.isPending ? (
+                "INITIATING..."
+              ) : (
+                <>SCAN REPO<ArrowRight className="w-4 h-4 ml-2" /></>
+              )}
             </Button>
           </div>
         </form>
 
+        <Show when="signed-in">
         <div className="w-full max-w-xl pt-16">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">Recent Scans</h3>
@@ -125,6 +139,7 @@ export function Home() {
             )}
           </div>
         </div>
+        </Show>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full max-w-4xl mt-12 pt-12 border-t border-border/50 text-sm text-left">
           <div>

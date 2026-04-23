@@ -51,7 +51,11 @@ export const ListScansResponse = zod.array(ListScansResponseItem);
  * @summary Submit a repository for scanning
  */
 export const CreateScanBody = zod.object({
-  repoUrl: zod.string().describe("Public GitHub repository URL"),
+  repoUrl: zod
+    .string()
+    .describe(
+      "GitHub repository URL (public or private - private requires configured GitHub token)",
+    ),
 });
 
 /**
@@ -249,4 +253,32 @@ export const GetScanResponse = zod.object({
   errorMessage: zod.string().nullish(),
   createdAt: zod.coerce.date(),
   completedAt: zod.coerce.date().nullish(),
+});
+
+/**
+ * Returns whether a GitHub token is configured and its GitHub login, but never the token itself.
+ * @summary Get the current user's saved GitHub token status
+ */
+export const GetMyGithubTokenResponse = zod.object({
+  connected: zod.boolean(),
+  githubLogin: zod.string().nullish(),
+  updatedAt: zod.string().nullish(),
+});
+
+/**
+ * @summary Save a GitHub personal access token for the current user
+ */
+export const setMyGithubTokenBodyTokenMin = 10;
+
+export const SetMyGithubTokenBody = zod.object({
+  token: zod
+    .string()
+    .min(setMyGithubTokenBodyTokenMin)
+    .describe("GitHub personal access token with `repo` scope"),
+});
+
+export const SetMyGithubTokenResponse = zod.object({
+  connected: zod.boolean(),
+  githubLogin: zod.string().nullish(),
+  updatedAt: zod.string().nullish(),
 });

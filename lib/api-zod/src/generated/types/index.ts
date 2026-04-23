@@ -8,6 +8,8 @@
 
 export * from "./errorResponse";
 export * from "./findings";
+export * from "./githubTokenBody";
+export * from "./githubTokenStatus";
 export * from "./healthStatus";
 export * from "./listScansParams";
 export * from "./riskLevel";
