@@ -89,6 +89,74 @@ export const GetScanResponse = zod.object({
       openIssues: zod.number(),
     })
     .nullish(),
+  scanners: zod
+    .object({
+      secrets: zod
+        .object({
+          tool: zod
+            .string()
+            .describe(
+              'Name of the tool that produced the result (e.g. \"gitleaks\", \"trivy\", \"semgrep\", \"heuristic\")',
+            ),
+          available: zod
+            .boolean()
+            .describe(
+              "True when the real production-grade tool ran. False when a built-in heuristic fallback was used.",
+            ),
+          version: zod
+            .string()
+            .nullish()
+            .describe('Tool version string when known (e.g. \"8.26.0\")'),
+        })
+        .nullish()
+        .describe(
+          "Provenance for a single scan dimension — which underlying tool produced the numbers",
+        ),
+      dependencies: zod
+        .object({
+          tool: zod
+            .string()
+            .describe(
+              'Name of the tool that produced the result (e.g. \"gitleaks\", \"trivy\", \"semgrep\", \"heuristic\")',
+            ),
+          available: zod
+            .boolean()
+            .describe(
+              "True when the real production-grade tool ran. False when a built-in heuristic fallback was used.",
+            ),
+          version: zod
+            .string()
+            .nullish()
+            .describe('Tool version string when known (e.g. \"8.26.0\")'),
+        })
+        .nullish()
+        .describe(
+          "Provenance for a single scan dimension — which underlying tool produced the numbers",
+        ),
+      staticAnalysis: zod
+        .object({
+          tool: zod
+            .string()
+            .describe(
+              'Name of the tool that produced the result (e.g. \"gitleaks\", \"trivy\", \"semgrep\", \"heuristic\")',
+            ),
+          available: zod
+            .boolean()
+            .describe(
+              "True when the real production-grade tool ran. False when a built-in heuristic fallback was used.",
+            ),
+          version: zod
+            .string()
+            .nullish()
+            .describe('Tool version string when known (e.g. \"8.26.0\")'),
+        })
+        .nullish()
+        .describe(
+          "Provenance for a single scan dimension — which underlying tool produced the numbers",
+        ),
+    })
+    .nullish()
+    .describe("Which underlying scanners produced each section of the report"),
   factors: zod.array(
     zod
       .object({

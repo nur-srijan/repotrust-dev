@@ -102,6 +102,29 @@ async function commandExists(cmd: string): Promise<boolean> {
   return r.code === 0 && r.stdout.trim().length > 0;
 }
 
+// Cache resolved tool versions for the lifetime of the process — they don't
+// change between scans and shelling out adds latency to every job.
+const toolVersionCache = new Map<string, string | null>();
+
+async function getToolVersion(cmd: string): Promise<string | null> {
+  if (toolVersionCache.has(cmd)) {
+    return toolVersionCache.get(cmd) ?? null;
+  }
+  let version: string | null = null;
+  try {
+    const r = await run(cmd, ["--version"], { timeoutMs: 5000 });
+    if (r.code === 0) {
+      const text = `${r.stdout}\n${r.stderr}`;
+      const m = text.match(/\d+\.\d+(?:\.\d+)?/);
+      if (m) version = m[0];
+    }
+  } catch {
+    /* ignore */
+  }
+  toolVersionCache.set(cmd, version);
+  return version;
+}
+
 export async function fetchRepoMeta(
   coords: RepoCoords,
 ): Promise<RepoMeta | null> {
@@ -326,10 +349,11 @@ async function detectReadme(repoDir: string): Promise<boolean> {
 
 async function runGitleaks(
   repoDir: string,
-): Promise<{ secretsFound: number; available: boolean; raw: unknown }> {
+): Promise<{ secretsFound: number; available: boolean; version: string | null; raw: unknown }> {
   if (!(await commandExists("gitleaks"))) {
-    return { secretsFound: 0, available: false, raw: null };
+    return { secretsFound: 0, available: false, version: null, raw: null };
   }
+  const version = await getToolVersion("gitleaks");
   const reportPath = path.join(repoDir, ".gitleaks-report.json");
   await run(
     "gitleaks",
@@ -351,18 +375,19 @@ async function runGitleaks(
     const text = await readFile(reportPath, "utf8");
     const data = JSON.parse(text) as unknown;
     const arr = Array.isArray(data) ? data : [];
-    return { secretsFound: arr.length, available: true, raw: arr.slice(0, 50) };
+    return { secretsFound: arr.length, available: true, version, raw: arr.slice(0, 50) };
   } catch {
-    return { secretsFound: 0, available: true, raw: null };
+    return { secretsFound: 0, available: true, version, raw: null };
   }
 }
 
 async function runSemgrep(
   repoDir: string,
-): Promise<{ staticIssues: number; available: boolean; raw: unknown }> {
+): Promise<{ staticIssues: number; available: boolean; version: string | null; raw: unknown }> {
   if (!(await commandExists("semgrep"))) {
-    return { staticIssues: 0, available: false, raw: null };
+    return { staticIssues: 0, available: false, version: null, raw: null };
   }
+  const version = await getToolVersion("semgrep");
   const r = await run(
     "semgrep",
     [
@@ -385,10 +410,11 @@ async function runSemgrep(
     return {
       staticIssues: findings.length,
       available: true,
+      version,
       raw: findings.slice(0, 50),
     };
   } catch {
-    return { staticIssues: 0, available: true, raw: null };
+    return { staticIssues: 0, available: true, version, raw: null };
   }
 }
 
@@ -400,6 +426,7 @@ type TrivyResult = {
   totalDeps: number;
   outdatedDependenciesRatio: number;
   available: boolean;
+  version: string | null;
   raw: unknown;
 };
 
@@ -413,9 +440,11 @@ async function runTrivy(repoDir: string): Promise<TrivyResult> {
       totalDeps: 0,
       outdatedDependenciesRatio: 0,
       available: false,
+      version: null,
       raw: null,
     };
   }
+  const version = await getToolVersion("trivy");
   const r = await run(
     "trivy",
     [
@@ -468,6 +497,7 @@ async function runTrivy(repoDir: string): Promise<TrivyResult> {
       totalDeps,
       outdatedDependenciesRatio: outdatedRatio,
       available: true,
+      version,
       raw: { critical, high, medium, low, totalDeps },
     };
   } catch {
@@ -479,6 +509,7 @@ async function runTrivy(repoDir: string): Promise<TrivyResult> {
       totalDeps: 0,
       outdatedDependenciesRatio: 0,
       available: true,
+      version,
       raw: null,
     };
   }
@@ -767,7 +798,11 @@ export async function performScan(
 
     await report("Scanning for secrets", 65);
     const gitleaks = await runGitleaks(repoDir);
-    raw.gitleaks = { available: gitleaks.available, count: gitleaks.secretsFound };
+    raw.gitleaks = {
+      available: gitleaks.available,
+      count: gitleaks.secretsFound,
+      version: gitleaks.version,
+    };
     let secretsFound = gitleaks.secretsFound;
     if (!gitleaks.available) {
       const heuristic = await heuristicSecretScan(repoDir);
@@ -777,7 +812,11 @@ export async function performScan(
 
     await report("Running static analysis", 78);
     const semgrep = await runSemgrep(repoDir);
-    raw.semgrep = { available: semgrep.available, count: semgrep.staticIssues };
+    raw.semgrep = {
+      available: semgrep.available,
+      count: semgrep.staticIssues,
+      version: semgrep.version,
+    };
     let staticIssues = semgrep.staticIssues;
     if (!semgrep.available) {
       const heuristic = await heuristicStaticScan(repoDir);
@@ -793,6 +832,7 @@ export async function performScan(
       high: trivy.highVulns,
       medium: trivy.mediumVulns,
       low: trivy.lowVulns,
+      version: trivy.version,
     };
 
     let criticalVulns = trivy.criticalVulns;

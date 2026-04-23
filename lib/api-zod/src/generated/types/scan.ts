@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { RiskLevel } from "./riskLevel";
+import type { Scanners } from "./scanners";
 import type { ScanSignals } from "./scanSignals";
 import type { ScanStatus } from "./scanStatus";
 import type { ScoreFactor } from "./scoreFactor";
@@ -22,6 +23,7 @@ export interface Scan {
   score?: number | null;
   riskLevel?: RiskLevel | null;
   signals?: ScanSignals | null;
+  scanners?: Scanners | null;
   factors: ScoreFactor[];
   summary?: string | null;
   errorMessage?: string | null;

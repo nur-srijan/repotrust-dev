@@ -242,6 +242,36 @@ components:
         - repoUrl
         - status
         - createdAt
+    ScannerInfo:
+      type: object
+      description: Provenance for a single scan dimension — which underlying tool produced the numbers
+      properties:
+        tool:
+          type: string
+          description: Name of the tool that produced the result (e.g. "gitleaks", "trivy", "semgrep", "heuristic")
+        available:
+          type: boolean
+          description: True when the real production-grade tool ran. False when a built-in heuristic fallback was used.
+        version:
+          type: string
+          nullable: true
+          description: Tool version string when known (e.g. "8.26.0")
+      required:
+        - tool
+        - available
+    Scanners:
+      type: object
+      description: Which underlying scanners produced each section of the report
+      properties:
+        secrets:
+          $ref: "#/components/schemas/ScannerInfo"
+          nullable: true
+        dependencies:
+          $ref: "#/components/schemas/ScannerInfo"
+          nullable: true
+        staticAnalysis:
+          $ref: "#/components/schemas/ScannerInfo"
+          nullable: true
     Scan:
       type: object
       properties:
@@ -269,6 +299,9 @@ components:
           nullable: true
         signals:
           $ref: "#/components/schemas/ScanSignals"
+          nullable: true
+        scanners:
+          $ref: "#/components/schemas/Scanners"
           nullable: true
         factors:
           type: array

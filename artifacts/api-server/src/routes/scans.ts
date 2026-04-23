@@ -40,6 +40,55 @@ const scanCreateLimiter = createRateLimiter({
     "Too many scan requests from this IP. Please wait a moment and try again.",
 });
 
+type ScannerInfo = {
+  tool: string;
+  available: boolean;
+  version: string | null;
+};
+
+function deriveScanners(rawResults: unknown): {
+  secrets: ScannerInfo | null;
+  dependencies: ScannerInfo | null;
+  staticAnalysis: ScannerInfo | null;
+} | null {
+  if (!rawResults || typeof rawResults !== "object") return null;
+  const raw = rawResults as Record<string, unknown>;
+
+  const readToolEntry = (value: unknown): { available: boolean; version: string | null } | null => {
+    if (!value || typeof value !== "object") return null;
+    const v = value as Record<string, unknown>;
+    return {
+      available: v.available === true,
+      version: typeof v.version === "string" ? v.version : null,
+    };
+  };
+
+  const gitleaks = readToolEntry(raw.gitleaks);
+  const trivy = readToolEntry(raw.trivy);
+  const semgrep = readToolEntry(raw.semgrep);
+
+  const secrets: ScannerInfo | null = gitleaks
+    ? gitleaks.available
+      ? { tool: "gitleaks", available: true, version: gitleaks.version }
+      : { tool: "heuristic", available: false, version: null }
+    : null;
+
+  const dependencies: ScannerInfo | null = trivy
+    ? trivy.available
+      ? { tool: "trivy", available: true, version: trivy.version }
+      : { tool: "heuristic", available: false, version: null }
+    : null;
+
+  const staticAnalysis: ScannerInfo | null = semgrep
+    ? semgrep.available
+      ? { tool: "semgrep", available: true, version: semgrep.version }
+      : { tool: "heuristic", available: false, version: null }
+    : null;
+
+  if (!secrets && !dependencies && !staticAnalysis) return null;
+  return { secrets, dependencies, staticAnalysis };
+}
+
 function rowToScan(row: ScanRow) {
   return {
     id: row.id,
@@ -51,6 +100,7 @@ function rowToScan(row: ScanRow) {
     score: row.score,
     riskLevel: row.riskLevel as "low" | "medium" | "high" | "critical" | null,
     signals: row.signals as Record<string, unknown> | null,
+    scanners: deriveScanners(row.rawResults),
     factors: (row.factors ?? []) as unknown[],
     summary: row.summary,
     errorMessage: row.errorMessage,

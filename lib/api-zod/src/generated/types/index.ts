@@ -11,6 +11,8 @@ export * from "./healthStatus";
 export * from "./listScansParams";
 export * from "./riskLevel";
 export * from "./scan";
+export * from "./scannerInfo";
+export * from "./scanners";
 export * from "./scanRequest";
 export * from "./scanSignals";
 export * from "./scanStatus";

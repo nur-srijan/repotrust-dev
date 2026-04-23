@@ -97,6 +97,27 @@ export interface ScanSummary {
   completedAt?: string | null;
 }
 
+/**
+ * Provenance for a single scan dimension — which underlying tool produced the numbers
+ */
+export interface ScannerInfo {
+  /** Name of the tool that produced the result (e.g. "gitleaks", "trivy", "semgrep", "heuristic") */
+  tool: string;
+  /** True when the real production-grade tool ran. False when a built-in heuristic fallback was used. */
+  available: boolean;
+  /** Tool version string when known (e.g. "8.26.0") */
+  version?: string | null;
+}
+
+/**
+ * Which underlying scanners produced each section of the report
+ */
+export interface Scanners {
+  secrets?: ScannerInfo | null;
+  dependencies?: ScannerInfo | null;
+  staticAnalysis?: ScannerInfo | null;
+}
+
 export interface Scan {
   id: string;
   repoUrl: string;
@@ -109,6 +130,7 @@ export interface Scan {
   score?: number | null;
   riskLevel?: RiskLevel | null;
   signals?: ScanSignals | null;
+  scanners?: Scanners | null;
   factors: ScoreFactor[];
   summary?: string | null;
   errorMessage?: string | null;

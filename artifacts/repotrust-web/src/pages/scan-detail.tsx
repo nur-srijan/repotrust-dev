@@ -1,12 +1,13 @@
 import { useLocation, useParams } from "wouter";
-import { useGetScan, getGetScanQueryKey } from "@workspace/api-client-react";
+import { useGetScan, getGetScanQueryKey, type ScannerInfo } from "@workspace/api-client-react";
 import { Layout } from "@/components/layout";
 import { Card } from "@/components/ui/card";
 import { ScanGauge } from "@/components/scan-gauge";
 import { RiskBadge, SeverityBadge } from "@/components/risk-badge";
 import { Progress } from "@/components/ui/progress";
-import { AlertCircle, ArrowLeft, CheckCircle2, GitCommit, Users, Star, AlertTriangle, FileCode2, Shield, Activity, GitPullRequest } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, GitCommit, Users, Star, AlertTriangle, FileCode2, Shield, Activity, GitPullRequest, CheckCircle, Beaker } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 export function ScanDetail() {
   const params = useParams();
@@ -124,6 +125,28 @@ export function ScanDetail() {
             </Card>
           </div>
 
+          {/* Scanner Provenance */}
+          {scan.scanners && (scan.scanners.secrets || scan.scanners.dependencies || scan.scanners.staticAnalysis) && (
+            <div className="space-y-4">
+              <h3 className="text-sm font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-2">
+                <Beaker className="w-4 h-4" /> Scanner Sources
+              </h3>
+              <TooltipProvider delayDuration={150}>
+                <div className="flex flex-wrap gap-2">
+                  {scan.scanners.secrets && (
+                    <ScannerBadge label="Secrets" info={scan.scanners.secrets} />
+                  )}
+                  {scan.scanners.dependencies && (
+                    <ScannerBadge label="Dependencies" info={scan.scanners.dependencies} />
+                  )}
+                  {scan.scanners.staticAnalysis && (
+                    <ScannerBadge label="Static Analysis" info={scan.scanners.staticAnalysis} />
+                  )}
+                </div>
+              </TooltipProvider>
+            </div>
+          )}
+
           {/* Signals Grid */}
           {scan.signals && (
             <div className="space-y-4">
@@ -219,6 +242,63 @@ export function ScanDetail() {
         </div>
       )}
     </Layout>
+  );
+}
+
+const TOOL_DISPLAY_NAMES: Record<string, string> = {
+  gitleaks: "Gitleaks",
+  trivy: "Trivy",
+  semgrep: "Semgrep",
+  heuristic: "Heuristic fallback",
+};
+
+// Which production-grade scanner each dimension expects when available.
+// Used to give an accurate fallback message that names the missing tool.
+const EXPECTED_TOOL_BY_LABEL: Record<string, string> = {
+  Secrets: "Gitleaks",
+  Dependencies: "Trivy",
+  "Static Analysis": "Semgrep",
+};
+
+function ScannerBadge({ label, info }: { label: string; info: ScannerInfo }) {
+  const isReal = info.available;
+  const displayTool = TOOL_DISPLAY_NAMES[info.tool] ?? info.tool;
+  const versionSuffix = isReal && info.version ? ` ${info.version}` : "";
+  const badgeText = isReal
+    ? `${displayTool}${versionSuffix}`
+    : "Heuristic fallback";
+
+  const expectedTool = EXPECTED_TOOL_BY_LABEL[label] ?? "the production-grade scanner";
+  const tooltipText = isReal
+    ? `${label} were scanned with ${displayTool}${versionSuffix}, a production-grade open-source scanner.`
+    : `${expectedTool} wasn't available on the server, so ${label.toLowerCase()} were estimated with a built-in conservative heuristic instead.`;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <div
+          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs font-mono cursor-help ${
+            isReal
+              ? "border-emerald-500/30 bg-emerald-500/5 text-emerald-200"
+              : "border-amber-500/30 bg-amber-500/5 text-amber-200"
+          }`}
+          data-testid={`scanner-badge-${label.toLowerCase().replace(/\s+/g, "-")}`}
+        >
+          {isReal ? (
+            <CheckCircle className="w-3.5 h-3.5" />
+          ) : (
+            <AlertTriangle className="w-3.5 h-3.5" />
+          )}
+          <span className="uppercase tracking-wider text-[10px] text-muted-foreground">
+            {label}
+          </span>
+          <span className="font-bold">{badgeText}</span>
+        </div>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs text-xs leading-relaxed">
+        {tooltipText}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
