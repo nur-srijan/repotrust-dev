@@ -84,7 +84,7 @@ export function ScoreSparkline({ repoFullName, currentScanId }: Props) {
           <LineChart
             data={points}
             margin={{ top: 8, right: 8, bottom: 0, left: -16 }}
-            onClick={(e) => {
+            onClick={(e: any) => {
               const payload = (e?.activePayload?.[0]?.payload ?? null) as
                 | { id?: string }
                 | null;
@@ -126,7 +126,7 @@ export function ScoreSparkline({ repoFullName, currentScanId }: Props) {
               dataKey="score"
               stroke="hsl(var(--primary))"
               strokeWidth={2}
-              dot={(props: { cx?: number; cy?: number; payload?: { isCurrent?: boolean }; index?: number }) => {
+              dot={(props: any) => {
                 const isCurrent = props.payload?.isCurrent;
                 const cx = props.cx ?? 0;
                 const cy = props.cy ?? 0;

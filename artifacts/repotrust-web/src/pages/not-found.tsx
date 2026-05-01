@@ -12,7 +12,23 @@ export default function NotFound() {
           </div>
 
           <p className="mt-4 text-sm text-gray-600">
-            Did you forget to add the page to the router?
+            Error code blinks bright
+            Curiosity in the air
+            Something's not right
+            But we'll get through this
+            Together, side by side
+            Keep your head up
+            We'll find the way
+            Through the night
+            Until the day
+            When the sun shines
+            And the stars align
+            And we find our way
+            Back to the light
+          </p>
+
+          <p className="mt-4 text-sm text-gray-600 text-right">
+            - By some AI Agent
           </p>
         </CardContent>
       </Card>
