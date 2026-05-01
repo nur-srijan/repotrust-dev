@@ -8,6 +8,8 @@ import {
   CLERK_PROXY_PATH,
   clerkProxyMiddleware,
 } from "./middlewares/clerkProxyMiddleware";
+import path from "node:path";
+import fs from "node:fs";
 
 const app: Express = express();
 
@@ -46,5 +48,30 @@ app.use(express.urlencoded({ extended: true }));
 app.use(clerkMiddleware());
 
 app.use("/api", router);
+
+// Static file serving for the frontend
+// In production (Docker), the frontend build is located in the workspace relative to the server
+const frontendPath = path.resolve(
+  process.cwd(),
+  "artifacts/repotrust-web/dist/public",
+);
+
+if (fs.existsSync(frontendPath)) {
+  logger.info({ path: frontendPath }, "Serving static frontend files");
+  app.use(express.static(frontendPath));
+
+  // Catch-all route to serve index.html for client-side routing (SPA)
+  app.get("*", (req, res, next) => {
+    if (req.path.startsWith("/api")) {
+      return next();
+    }
+    res.sendFile(path.join(frontendPath, "index.html"));
+  });
+} else {
+  logger.warn(
+    { path: frontendPath },
+    "Frontend build directory not found. API-only mode.",
+  );
+}
 
 export default app;
