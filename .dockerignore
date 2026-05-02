@@ -1,0 +1,17 @@
+node_modules
+dist
+.git
+.agents/
+.config
+.local
+artifacts/**/node_modules
+artifacts/**/dist
+lib/**/node_modules
+lib/**/dist
+.env
+.env.*
+!.env.example
+.gemini
+.DS_Store
+.cursor
+Thumbs.db
