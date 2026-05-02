@@ -15,7 +15,7 @@ RUN npm install -g pnpm
 WORKDIR /app
 
 # 1. Copy workspace manifests first to leverage Docker layer caching
-COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc ./
 # Copy all package.json files from the workspace
 COPY artifacts/api-server/package.json ./artifacts/api-server/
 COPY artifacts/repotrust-web/package.json ./artifacts/repotrust-web/
@@ -26,6 +26,9 @@ COPY lib/api-client-react/package.json ./lib/api-client-react/
 COPY scripts/package.json ./scripts/
 
 # 2. Install dependencies (frozen-lockfile for consistency)
+ARG CACHE_BUST=1
+ENV PORT=8080
+ENV BASE_PATH=/
 RUN pnpm install --frozen-lockfile
 
 # 3. Copy the rest of the source code
@@ -50,7 +53,7 @@ RUN apt-get update && apt-get install -y \
 # --- Install Security Tools ---
 
 # 1. Install Trivy
-RUN wget -qO - https://aquasecurity.github.io/trivy-repo/public.key | gpg --dearmor | tee /usr/share/keyrings/trivy.gpg > /dev/null \
+RUN wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | tee /usr/share/keyrings/trivy.gpg > /dev/null \
     && echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | tee -a /etc/apt/sources.list.d/trivy.list \
     && apt-get update && apt-get install -y trivy
 
