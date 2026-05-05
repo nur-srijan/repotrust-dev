@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocation } from "wouter";
+import { useLocation, Link } from "wouter";
 import { useCreateScan, useListScans, getListScansQueryKey } from "@workspace/api-client-react";
 import { Show, useAuth } from "@clerk/react";
 import { Layout } from "@/components/layout";
@@ -90,6 +90,15 @@ export function Home() {
             </Button>
           </div>
         </form>
+
+        <Show when="signed-out">
+          <div className="mt-4 text-sm text-muted-foreground flex items-center justify-center gap-1">
+            To scan private repositories and save your scan history, 
+            <Link href="/sign-in">
+              <Button variant="link" className="p-0 h-auto font-bold text-primary">Sign in</Button>
+            </Link>
+          </div>
+        </Show>
 
         <Show when="signed-in">
         <div className="w-full max-w-xl pt-16">

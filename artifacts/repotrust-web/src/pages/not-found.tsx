@@ -3,32 +3,46 @@ import { AlertCircle } from "lucide-react";
 
 export default function NotFound() {
   return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-gray-50">
-      <Card className="w-full max-w-md mx-4">
-        <CardContent className="pt-6">
-          <div className="flex mb-4 gap-2">
-            <AlertCircle className="h-8 w-8 text-red-500" />
-            <h1 className="text-2xl font-bold text-gray-900">404 Page Not Found</h1>
+    <div className="min-h-screen w-full flex items-center justify-center bg-background p-4 font-sans">
+      <Card className="w-full max-w-md border-border bg-card shadow-2xl">
+        <CardContent className="pt-8">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="p-2 rounded-full bg-destructive/10">
+              <AlertCircle className="h-6 w-6 text-destructive" />
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">404 — Page Not Found</h1>
           </div>
 
-          <p className="mt-4 text-sm text-gray-600">
+          <p className="text-sm leading-relaxed text-muted-foreground">
             Error code blinks bright
-            Curiosity in the air
-            Something's not right
-            But we'll get through this
-            Together, side by side
-            Keep your head up
-            We'll find the way
-            Through the night
-            Until the day
-            When the sun shines
-            And the stars align
-            And we find our way
-            Back to the light
+            <br />
+            Curiosity stirs the night
+            <br />
+            Something feels out of place
+            <br />
+            Yet hope lights up this space.
+            <br />
+            <br />
+            Do not fear this little detour
+            <br />
+            Together, we&apos;ll explore and endure
+            <br />
+            Keep your chin up, don&apos;t dismay
+            <br />
+            We&apos;ll guide you back along the way.
+            <br />
+            <br />
+            Through the mist and moonlit hue
+            <br />
+            The path ahead will soon break through
+            <br />
+            The sun will rise, the stars will gleam
+            <br />
+            And lead you back to the page you dreamed.
           </p>
 
-          <p className="mt-4 text-sm text-gray-600 text-right">
-            - By some AI Agent
+          <p className="mt-8 text-xs italic text-muted-foreground/60 text-right">
+            — By some AI Agent
           </p>
         </CardContent>
       </Card>

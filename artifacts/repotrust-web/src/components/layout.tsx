@@ -132,6 +132,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       <footer className="border-t border-border/50 py-8 text-center text-sm text-muted-foreground">
         <p>RepoTrust — Codebase Intelligence & Trust Scoring</p>
+        <div className="flex flex-wrap items-center justify-center gap-4 md:gap-6 mt-4 text-xs">
+          <Link href="/privacy" className="hover:text-foreground transition-colors">Privacy Policy</Link>
+          <Link href="/tos" className="hover:text-foreground transition-colors">Terms of Service</Link>
+          <a href="https://github.com/nur-srijan/Decision-Maker-Tool" target="_blank" rel="noopener noreferrer" className="hover:text-foreground transition-colors">GitHub</a>
+          <a href="https://github.com/nur-srijan/Decision-Maker-Tool/issues" target="_blank" rel="noopener noreferrer" className="hover:text-foreground transition-colors">Report an Issue</a>
+          <Link href="/security" className="hover:text-foreground transition-colors">Security</Link>
+        </div>
       </footer>
     </div>
   );
