@@ -51,17 +51,24 @@ app.use("/api", router);
 
 // Static file serving for the frontend
 // In production (Docker), the frontend build is located in the workspace relative to the server
-const frontendPath = path.resolve(
-  process.cwd(),
-  "artifacts/repotrust-web/dist/public",
-);
+// Robust path resolution for monorepo (checks local and root-level paths)
+const getFrontendPath = () => {
+  const rootPath = path.resolve(process.cwd(), "artifacts/repotrust-web/dist/public");
+  const localPath = path.resolve(process.cwd(), "../../artifacts/repotrust-web/dist/public");
+
+  if (fs.existsSync(rootPath)) return rootPath;
+  if (fs.existsSync(localPath)) return localPath;
+  return rootPath; // fallback
+};
+
+const frontendPath = getFrontendPath();
 
 if (fs.existsSync(frontendPath)) {
   logger.info({ path: frontendPath }, "Serving static frontend files");
   app.use(express.static(frontendPath));
 
   // Catch-all route to serve index.html for client-side routing (SPA)
-  app.get("*", (req, res, next) => {
+  app.get(/.*/, (req, res, next) => {
     if (req.path.startsWith("/api")) {
       return next();
     }

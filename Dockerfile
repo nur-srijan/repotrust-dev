@@ -27,6 +27,10 @@ COPY scripts/package.json ./scripts/
 
 # 2. Install dependencies (frozen-lockfile for consistency)
 ARG CACHE_BUST=1
+ARG VITE_CLERK_PUBLISHABLE_KEY
+ARG VITE_CLERK_PROXY_URL
+ENV VITE_CLERK_PUBLISHABLE_KEY=$VITE_CLERK_PUBLISHABLE_KEY
+ENV VITE_CLERK_PROXY_URL=$VITE_CLERK_PROXY_URL
 ENV PORT=8080
 ENV BASE_PATH=/
 RUN pnpm install --frozen-lockfile
@@ -58,10 +62,10 @@ RUN wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --
     && apt-get update && apt-get install -y trivy
 
 # 2. Install Gitleaks
-RUN wget https://github.com/gitleaks/gitleaks/releases/download/v8.18.2/gitleaks_8.18.2_linux_x64.tar.gz \
-    && tar -zxvf gitleaks_8.18.2_linux_x64.tar.gz \
+RUN wget https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz \
+    && tar -zxvf gitleaks_8.30.1_linux_arm64.tar.gz \
     && mv gitleaks /usr/local/bin/gitleaks \
-    && rm gitleaks_8.18.2_linux_x64.tar.gz
+    && rm gitleaks_8.30.1_linux_arm64.tar.gz
 
 # 3. Install Semgrep
 RUN pip3 install semgrep --break-system-packages

@@ -30,6 +30,34 @@ Create a `.env` file in the root directory (see `.env.example` for a template).
 
 ## Local Deployment (Docker)
 
+### Deployment with Docker Compose (Recommended)
+
+The easiest way to self-host RepoTrust is using Docker Compose. This will set up both the application and a PostgreSQL database automatically.
+
+1.  **Clone the repository**:
+    ```bash
+    git clone https://github.com/your-username/RepoTrust.git
+    cd RepoTrust
+    ```
+
+2.  **Configure Environment Variables**:
+    Copy the example environment file and fill in your secrets (Clerk, GitHub, etc.):
+    ```bash
+    cp .env.example .env
+    # Edit .env with your favorite editor
+    ```
+
+3.  **Start the application**:
+    ```bash
+    docker-compose up -d --build
+    ```
+
+The app will be available at `http://localhost:8080`.
+
+## Manual Docker Deployment
+
+If you already have a PostgreSQL database and want to run only the application container:
+
 ### 1. Build the Image
 ```bash
 docker build -t repotrust .
