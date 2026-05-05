@@ -58,45 +58,44 @@ const clerkAppearance = {
         : "/logo.svg",
   },
   variables: {
-    colorPrimary: "hsl(14 100% 55%)",
-    colorForeground: "hsl(210 40% 96%)",
-    colorMutedForeground: "hsl(215 20% 65%)",
-    colorDanger: "hsl(0 84% 60%)",
-    colorBackground: "hsl(220 26% 8%)",
-    colorInput: "hsl(220 20% 12%)",
-    colorInputForeground: "hsl(210 40% 96%)",
-    colorNeutral: "hsl(220 14% 22%)",
-    fontFamily:
-      "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, monospace",
-    borderRadius: "0.5rem",
+    colorPrimary: "hsl(var(--primary))",
+    colorForeground: "hsl(var(--foreground))",
+    colorMutedForeground: "hsl(var(--muted-foreground))",
+    colorDanger: "hsl(var(--destructive))",
+    colorBackground: "hsl(var(--background))",
+    colorInput: "hsl(var(--input))",
+    colorInputForeground: "hsl(var(--foreground))",
+    colorNeutral: "hsl(var(--muted))",
+    fontFamily: "var(--app-font-sans)",
+    borderRadius: "var(--radius)",
   },
   elements: {
-    rootBox: "w-full",
+    rootBox: "w-full flex justify-center items-center",
     cardBox:
-      "bg-[hsl(220_26%_10%)] border border-[hsl(220_14%_20%)] rounded-2xl w-[440px] max-w-full overflow-hidden shadow-2xl",
+      "bg-card border border-border rounded-xl w-[440px] max-w-full overflow-hidden shadow-2xl",
     card: "!shadow-none !border-0 !bg-transparent !rounded-none",
     footer:
-      "!shadow-none !border-0 !bg-[hsl(220_26%_9%)] !rounded-none border-t !border-t-[hsl(220_14%_18%)]",
-    headerTitle: "text-[hsl(210_40%_96%)] font-semibold tracking-tight",
-    headerSubtitle: "text-[hsl(215_20%_65%)]",
+      "!shadow-none !border-0 !bg-card !rounded-none border-t border-border",
+    headerTitle: "text-card-foreground font-semibold tracking-tight",
+    headerSubtitle: "text-muted-foreground",
     socialButtonsBlockButton:
-      "bg-[hsl(14_100%_55%)] hover:bg-[hsl(14_100%_50%)] border-0 text-white",
-    socialButtonsBlockButtonText: "text-white font-semibold",
-    formFieldLabel: "text-[hsl(210_40%_96%)] font-medium",
+      "bg-background hover:bg-muted border border-border text-foreground",
+    socialButtonsBlockButtonText: "text-foreground font-semibold",
+    formFieldLabel: "text-foreground font-medium",
     formFieldInput:
-      "bg-[hsl(220_20%_12%)] border-[hsl(220_14%_22%)] text-[hsl(210_40%_96%)]",
+      "bg-background border border-input text-foreground focus:ring-ring",
     formButtonPrimary:
-      "bg-[hsl(14_100%_55%)] hover:bg-[hsl(14_100%_50%)] text-white font-semibold",
-    footerActionLink: "text-[hsl(14_100%_60%)] hover:text-[hsl(14_100%_65%)]",
-    footerActionText: "text-[hsl(215_20%_65%)]",
-    dividerText: "text-[hsl(215_20%_65%)]",
-    dividerLine: "bg-[hsl(220_14%_22%)]",
-    identityPreviewEditButton: "text-[hsl(14_100%_60%)]",
-    formFieldSuccessText: "text-[hsl(142_70%_50%)]",
-    alertText: "text-[hsl(210_40%_96%)]",
-    alert: "bg-[hsl(220_20%_12%)] border-[hsl(220_14%_22%)]",
+      "bg-primary hover:bg-primary/90 text-primary-foreground font-semibold",
+    footerActionLink: "text-primary hover:text-primary/90",
+    footerActionText: "text-muted-foreground",
+    dividerText: "text-muted-foreground",
+    dividerLine: "bg-border",
+    identityPreviewEditButton: "text-primary",
+    formFieldSuccessText: "text-emerald-500",
+    alertText: "text-foreground",
+    alert: "bg-background border-border",
     otpCodeFieldInput:
-      "bg-[hsl(220_20%_12%)] border-[hsl(220_14%_22%)] text-[hsl(210_40%_96%)]",
+      "bg-background border-border text-foreground",
     logoBox: "justify-center py-2",
     logoImage: "h-10 w-auto",
     main: "gap-6",
@@ -107,7 +106,7 @@ const clerkAppearance = {
 
 function SignInPage() {
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-background px-4 font-mono">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-background px-4 font-sans">
       <SignIn
         routing="path"
         path={`${basePath}/sign-in`}
@@ -119,7 +118,7 @@ function SignInPage() {
 
 function SignUpPage() {
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-background px-4 font-mono">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-background px-4 font-sans">
       <SignUp
         routing="path"
         path={`${basePath}/sign-up`}
