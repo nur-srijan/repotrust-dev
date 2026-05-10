@@ -1,7 +1,10 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { AlertCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useLocation } from "wouter";
 
 export default function NotFound() {
+  const [, setLocation] = useLocation();
   return (
     <div className="min-h-screen w-full flex items-center justify-center bg-background p-4 font-sans">
       <Card className="w-full max-w-md border-border bg-card shadow-2xl">
@@ -44,6 +47,12 @@ export default function NotFound() {
           <p className="mt-8 text-xs italic text-muted-foreground/60 text-right">
             — By some AI Agent
           </p>
+
+          <div className="mt-6 flex justify-end">
+            <Button onClick={() => setLocation("/")}>
+              Back to Home
+            </Button>
+          </div>
         </CardContent>
       </Card>
     </div>
