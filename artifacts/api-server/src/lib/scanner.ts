@@ -3,6 +3,8 @@ import { mkdtemp, rm, readFile, readdir, stat, writeFile, chmod } from "node:fs/
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { logger } from "./logger";
+import { computeGitleaksConfidence } from "./signals/gitleaks-confidence.js";
+import type { EnrichedFinding } from "./signals/types.js";
 
 export type RepoMeta = {
   fullName: string | null;
@@ -413,11 +415,31 @@ async function detectReadme(repoDir: string): Promise<boolean> {
   }
 }
 
-async function runGitleaks(
-  repoDir: string,
-): Promise<{ secretsFound: number; available: boolean; version: string | null; raw: unknown }> {
+type GitleaksRunResult = {
+  /** Raw Gitleaks finding count — for display only */
+  secretsFound: number;
+  /**
+   * Log-sum aggregated risk from the confidence engine.
+   * This drives scoring; raw count does not.
+   */
+  gitleaksRisk: number;
+  available: boolean;
+  version: string | null;
+  /** Enriched findings (raw secret stripped) — safe to persist */
+  enrichedFindings: EnrichedFinding[];
+  raw: unknown;
+};
+
+async function runGitleaks(repoDir: string): Promise<GitleaksRunResult> {
   if (!(await commandExists("gitleaks"))) {
-    return { secretsFound: 0, available: false, version: null, raw: null };
+    return {
+      secretsFound: 0,
+      gitleaksRisk: 0,
+      available: false,
+      version: null,
+      enrichedFindings: [],
+      raw: null,
+    };
   }
   const version = await getToolVersion("gitleaks");
   const reportPath = path.join(repoDir, ".gitleaks-report.json");
@@ -441,7 +463,11 @@ async function runGitleaks(
     const text = await readFile(reportPath, "utf8");
     const data = JSON.parse(text) as unknown;
     const arr = Array.isArray(data) ? data : [];
-    const findings = arr.slice(0, 200).map((item) => {
+
+    // Build raw findings — keep the raw Secret in-memory for entropy scoring.
+    // It is consumed by the confidence engine and then discarded; only the
+    // redactedPreview is retained in the returned enrichedFindings.
+    const rawForEngine = arr.slice(0, 500).map((item) => {
       const o = (item ?? {}) as Record<string, unknown>;
       const secret = typeof o.Secret === "string" ? o.Secret : null;
       const redactedPreview = secret
@@ -454,17 +480,32 @@ async function runGitleaks(
         file: stripRepoPrefix(fileRaw, repoDir),
         startLine: Number.isFinite(o.StartLine) ? Number(o.StartLine) : 0,
         endLine: Number.isFinite(o.EndLine) ? Number(o.EndLine) : 0,
+        secret,          // in-memory only — stripped by confidence engine
         redactedPreview,
       };
     });
+
+    // Run the confidence engine — returns aggregatedRisk and enrichedFindings
+    // (with secret field removed from each finding).
+    const confidence = computeGitleaksConfidence(rawForEngine);
+
     return {
       secretsFound: arr.length,
+      gitleaksRisk: confidence.aggregatedRisk,
       available: true,
       version,
-      raw: { findings },
+      enrichedFindings: confidence.enrichedFindings,
+      raw: { findings: confidence.enrichedFindings },
     };
   } catch {
-    return { secretsFound: 0, available: true, version, raw: null };
+    return {
+      secretsFound: 0,
+      gitleaksRisk: 0,
+      available: true,
+      version,
+      enrichedFindings: [],
+      raw: null,
+    };
   }
 }
 
@@ -901,7 +942,14 @@ export type ScanArtifacts = {
     highVulns: number;
     mediumVulns: number;
     lowVulns: number;
+    /** Raw Gitleaks finding count — for display in the UI */
     secretsFound: number;
+    /**
+     * Log-sum aggregated risk from the Gitleaks confidence engine.
+     * This is the value used by scoring.ts to determine the penalty.
+     * A value of 0 means no real risk; values above GITLEAKS_RISK_SCALE hit max penalty.
+     */
+    gitleaksRisk: number;
     staticIssues: number;
     outdatedDependenciesRatio: number;
     busFactor: number;
@@ -966,15 +1014,17 @@ export async function performScan(
       available: gitleaks.available,
       count: gitleaks.secretsFound,
       version: gitleaks.version,
-      findings:
-        gitleaks.raw && typeof gitleaks.raw === "object"
-          ? (gitleaks.raw as { findings?: unknown[] }).findings ?? []
-          : [],
+      findings: gitleaks.enrichedFindings,
     };
-    let secretsFound = gitleaks.secretsFound;
+    const secretsFound = gitleaks.secretsFound;
+    let gitleaksRisk = gitleaks.gitleaksRisk;
     if (!gitleaks.available) {
+      // Gitleaks not installed — fall back to simple heuristic scan.
+      // The heuristic count is used as a rough proxy risk (no confidence model).
       const heuristic = await heuristicSecretScan(repoDir);
-      secretsFound = heuristic;
+      // Map heuristic count to an approximate risk score matching the engine scale.
+      // Each heuristic hit contributes a moderate fixed signal (confidence ~0.4).
+      gitleaksRisk = heuristic * Math.log(1 + 0.4);
       raw.secretsHeuristic = { count: heuristic, synthetic: true };
     }
 
@@ -1038,6 +1088,7 @@ export async function performScan(
       mediumVulns,
       lowVulns,
       secretsFound,
+      gitleaksRisk,
       staticIssues,
       outdatedDependenciesRatio: outdatedRatio,
       busFactor: gh.busFactor,

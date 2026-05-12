@@ -1,11 +1,22 @@
 import type { ScanSignals, ScoreFactor, RiskLevel } from "@workspace/api-zod";
+import {
+  GITLEAKS_MAX_PENALTY,
+  GITLEAKS_RISK_SCALE,
+} from "./signals/config.js";
 
 type Signals = {
   criticalVulns: number;
   highVulns: number;
   mediumVulns: number;
   lowVulns: number;
+  /** Raw Gitleaks count — used for display only */
   secretsFound: number;
+  /**
+   * Log-sum aggregated risk from the Gitleaks confidence engine.
+   * Drives the secrets penalty in scoring; replaces the old `15 + count * 3` formula.
+   * For repos scanned without Gitleaks (heuristic fallback) this is a proxy estimate.
+   */
+  gitleaksRisk: number;
   staticIssues: number;
   outdatedDependenciesRatio: number;
   busFactor: number;
@@ -81,16 +92,38 @@ export function computeScore(signals: Signals): ScoringResult {
     });
   }
 
-  // Secrets — extremely heavy penalty
-  if (signals.secretsFound > 0) {
-    const impact = Math.min(30, 15 + signals.secretsFound * 3);
+  // ── Secrets — confidence-weighted risk penalty ──────────────────────────
+  // `gitleaksRisk` is the Σ log(1 + finalScore) aggregate from the Gitleaks
+  // confidence engine. It already accounts for test fixtures, entropy,
+  // repetition, and keyword indicators, so we map it to a penalty with a
+  // simple sigmoid-like clamp: penalty = min(MAX, risk / SCALE * MAX).
+  if (signals.gitleaksRisk > 0) {
+    const rawPenalty =
+      (signals.gitleaksRisk / GITLEAKS_RISK_SCALE) * GITLEAKS_MAX_PENALTY;
+    const impact = Math.min(GITLEAKS_MAX_PENALTY, Math.round(rawPenalty));
+
+    // Build a human-readable label based on the effective risk level
+    const riskRatio = signals.gitleaksRisk / GITLEAKS_RISK_SCALE;
+    const severityLabel: ScoreFactor["severity"] =
+      riskRatio >= 0.75
+        ? "critical"
+        : riskRatio >= 0.4
+          ? "high"
+          : riskRatio >= 0.15
+            ? "medium"
+            : "low";
+
+    const displayCount = signals.secretsFound;
     factors.push({
       key: "secrets_found",
       label: "Secrets detected in repo",
       impact,
-      severity: "critical",
-      explanation: `${signals.secretsFound} potential secret(s) (API keys, tokens, credentials) were detected in the repository. Even if rotated, this signals weak release hygiene.`,
-      value: String(signals.secretsFound),
+      severity: severityLabel,
+      explanation:
+        displayCount === 0
+          ? `Potential secret(s) detected via heuristic analysis. Confidence-weighted risk score: ${signals.gitleaksRisk.toFixed(2)}.`
+          : `${displayCount} raw finding(s) from Gitleaks, reduced to a confidence-weighted risk of ${signals.gitleaksRisk.toFixed(2)} after accounting for test fixtures, entropy, and repetition. Even if rotated, this signals weak secret hygiene.`,
+      value: String(displayCount),
     });
   }
 
