@@ -15,3 +15,4 @@ lib/**/dist
 .DS_Store
 .cursor
 Thumbs.db
+**/*.tsbuildinfo

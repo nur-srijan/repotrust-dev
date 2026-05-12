@@ -63,25 +63,25 @@ export const HIGH_CONFIDENCE_PATH_SEGMENTS = new Set([
 ]);
 
 /** Score multiplier when a path matches a low-confidence segment */
-export const PATH_LOW_SCORE = 0.25;
+export const PATH_LOW_SCORE = 0.0;
 /** Score multiplier when a path matches a high-confidence segment */
-export const PATH_HIGH_SCORE = 0.95;
+export const PATH_HIGH_SCORE = 1.0;
 /** Score when the path has no classification signal */
-export const PATH_NEUTRAL_SCORE = 0.6;
+export const PATH_NEUTRAL_SCORE = 0.5;
 
 // ── Entropy thresholds ────────────────────────────────────────────────────────
 
 export const ENTROPY_HIGH_THRESHOLD = 4.5; // → score 1.0
-export const ENTROPY_LOW_THRESHOLD = 3.0; // → score 0.1
-// Between 3.0 and 4.5 → linearly interpolated to [0.1, 1.0]
+export const ENTROPY_LOW_THRESHOLD = 3.0; // → score 0.0
+// Between 3.0 and 4.5 → linearly interpolated to [0.0, 1.0]
 
 // ── Uniqueness (occurrence count) ─────────────────────────────────────────────
 
 export const UNIQUENESS_SCORES: Array<{ maxOccurrences: number; score: number }> =
   [
     { maxOccurrences: 1, score: 1.0 },
-    { maxOccurrences: 5, score: 0.6 },
-    { maxOccurrences: Infinity, score: 0.2 },
+    { maxOccurrences: 5, score: 0.5 },
+    { maxOccurrences: Infinity, score: 0.0 },
   ];
 
 // ── Keyword indicators ────────────────────────────────────────────────────────
@@ -106,7 +106,7 @@ export const KEYWORD_INDICATORS = new Set([
   "abcd",
 ]);
 
-export const KEYWORD_FOUND_SCORE = 0.1;
+export const KEYWORD_FOUND_SCORE = 0.0;
 export const KEYWORD_CLEAN_SCORE = 1.0;
 
 // ── File density ──────────────────────────────────────────────────────────────
@@ -116,10 +116,10 @@ export const FILE_DENSITY_SCORES: Array<{
   score: number;
 }> = [
   { maxFindings: 1, score: 1.0 },
-  { maxFindings: 5, score: 0.85 },
-  { maxFindings: 10, score: 0.65 },
-  { maxFindings: 20, score: 0.35 },
-  { maxFindings: Infinity, score: 0.1 },
+  { maxFindings: 5, score: 0.8 },
+  { maxFindings: 10, score: 0.5 },
+  { maxFindings: 20, score: 0.2 },
+  { maxFindings: Infinity, score: 0.0 },
 ];
 
 // ── Rule impact map ───────────────────────────────────────────────────────────
@@ -168,7 +168,7 @@ export const DEFAULT_SEVERITY = 0.7;
 export const GITLEAKS_MAX_PENALTY = 30;
 /**
  * The risk value at which the full MAX_PENALTY is applied.
- * Tuned so that ~5 high-confidence real credentials hit ~80% of max penalty,
- * and fixture-only repos rarely exceed 20%.
+ * Tuned so that ~5 high-confidence real credentials hit max penalty,
+ * and fixture-only repos stay well below.
  */
-export const GITLEAKS_RISK_SCALE = 4.0;
+export const GITLEAKS_RISK_SCALE = 1.8;

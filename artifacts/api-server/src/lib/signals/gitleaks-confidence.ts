@@ -152,11 +152,11 @@ export function computeGitleaksConfidence(
     return { ...safeFields, ...confidence };
   });
 
-  // Diminishing-return aggregation: Σ log(1 + finalScore)
-  const aggregatedRisk = enrichedFindings.reduce(
-    (sum, f) => sum + Math.log(1 + f.finalScore),
-    0,
-  );
+  // Diminishing-return aggregation across all findings
+  // We sum the scores first, then apply log() so that 100 low-confidence findings
+  // don't linearly stack up and hit the maximum penalty limit.
+  const totalScore = enrichedFindings.reduce((sum, f) => sum + f.finalScore, 0);
+  const aggregatedRisk = Math.log(1 + totalScore);
 
   return {
     rawCount: rawFindings.length,

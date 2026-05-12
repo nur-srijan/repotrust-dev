@@ -39,6 +39,16 @@ export function pathContextFactor(filePath: string): {
         reason: `Located in low-trust path segment: "${seg}"`,
       };
     }
+    // Also check tokens within the segment (e.g. "foo_test.rs" -> "foo", "test", "rs")
+    const tokens = seg.split(/[-_.]/);
+    for (const token of tokens) {
+      if (LOW_CONFIDENCE_PATH_SEGMENTS.has(token)) {
+        return {
+          score: PATH_LOW_SCORE,
+          reason: `Path contains low-trust keyword: "${token}"`,
+        };
+      }
+    }
   }
 
   // High-confidence match on the first meaningful segment

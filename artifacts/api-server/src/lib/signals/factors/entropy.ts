@@ -59,18 +59,18 @@ export function entropyFactor(secret: string | null): {
 
   if (entropy < ENTROPY_LOW_THRESHOLD) {
     return {
-      score: 0.1,
+      score: 0.0,
       entropy,
       reason: `Low entropy (${entropy.toFixed(2)} bits) — likely a placeholder value`,
     };
   }
 
-  // Linear interpolation between LOW and HIGH thresholds → [0.1, 1.0]
+  // Linear interpolation between LOW and HIGH thresholds → [0.0, 1.0]
   const range = ENTROPY_HIGH_THRESHOLD - ENTROPY_LOW_THRESHOLD;
-  const score = 0.1 + ((entropy - ENTROPY_LOW_THRESHOLD) / range) * 0.9;
+  const score = ((entropy - ENTROPY_LOW_THRESHOLD) / range);
 
   return {
-    score: Math.min(1.0, Math.max(0.1, score)),
+    score: Math.min(1.0, Math.max(0.0, score)),
     entropy,
     reason: `Medium entropy (${entropy.toFixed(2)} bits) — ambiguous`,
   };
