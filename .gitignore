@@ -11,6 +11,12 @@ out-tsc
 # dependencies
 node_modules
 
+# env
+.env
+.env.local
+.env.*
+!.env.example
+
 # IDEs and editors
 /.idea
 .project
@@ -48,8 +54,5 @@ Thumbs.db
 .cache/
 .local/
 
-# Environment Variables
-*.env
-*.env.*
-!*.env.example
-*.local
+# Other
+debug_*

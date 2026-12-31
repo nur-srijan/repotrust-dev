@@ -1,41 +1,76 @@
-import { db, scansTable, userTokensTable } from "@workspace/db";
+import { db, scansTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
+import {
+  computeScore,
+  isAwesomeOrCuratedRepo,
+  parseRepoUrl,
+  performScan,
+  releaseScanSlot,
+  type RepoMeta,
+  type RepoPolicyDecision,
+  type ScanDispatcher,
+} from "@workspace/scanner";
+import { createAuthAdapter } from "../auth";
+import { loadConfig, type AppConfig } from "../config";
+import {
+  registerActiveScan,
+  unregisterActiveScan,
+} from "./lifecycle";
 import { logger } from "./logger";
-import { performScan, parseRepoUrl } from "./scanner";
-import { computeScore } from "./scoring";
-import { releaseScanSlot } from "./scan-concurrency";
+import type { WeightedScanCache } from "./scan-cache";
+import {
+  recordGitHubRateLimit,
+  recordScanCompleted,
+} from "./telemetry";
 
-async function getUserGithubToken(userId: string): Promise<string | null> {
-  try {
-    const rows = await db
-      .select()
-      .from(userTokensTable)
-      .where(eq(userTokensTable.userId, userId))
-      .limit(1);
-    return rows[0]?.githubToken ?? null;
-  } catch (err) {
-    logger.warn({ err, userId }, "getUserGithubToken failed");
-    return null;
-  }
+export interface RunScanJobDeps {
+  config?: AppConfig;
+  resolveGithubToken?: (userId: string | null) => Promise<string | null>;
+  cache?: WeightedScanCache;
+}
+
+export interface RunScanJobOptions {
+  precomputedMeta?: RepoMeta | null;
+  policy?: RepoPolicyDecision;
+  headCommitSha?: string | null;
 }
 
 export async function runScanJob(
   scanId: string,
   repoUrl: string,
   userId: string | null,
-) {
-  const update = async (patch: Record<string, unknown>) => {
+  deps?: RunScanJobDeps,
+  options?: RunScanJobOptions,
+): Promise<void> {
+  const startMs = Date.now();
+  const config = deps?.config ?? loadConfig();
+  const resolveGithubToken =
+    deps?.resolveGithubToken ??
+    ((uid: string | null) =>
+      createAuthAdapter(config).resolveGithubToken(uid, config));
+
+  const signal = registerActiveScan(scanId);
+  let heartbeatTimer: NodeJS.Timeout | null = null;
+
+  const persistUpdate = async (patch: Record<string, unknown>) => {
     try {
-      await db.update(scansTable).set(patch).where(eq(scansTable.id, scanId));
+      await db
+        .update(scansTable)
+        .set({ ...patch, heartbeatAt: new Date() })
+        .where(eq(scansTable.id, scanId));
     } catch (err) {
       logger.error({ err, scanId }, "failed to persist scan update");
     }
   };
 
+  let repoFullName = repoUrl;
+  let analysisTier = options?.policy?.tier ?? "full";
+  let repoSizeKb = options?.precomputedMeta?.sizeKb ?? 0;
+
   try {
     const coords = parseRepoUrl(repoUrl);
     if (!coords) {
-      await update({
+      await persistUpdate({
         status: "failed",
         progress: 0,
         currentStage: null,
@@ -45,21 +80,62 @@ export async function runScanJob(
       return;
     }
 
-    await update({
+    repoFullName =
+      options?.precomputedMeta?.fullName ?? `${coords.owner}/${coords.repo}`;
+
+    await persistUpdate({
       status: "running",
       progress: 5,
       currentStage: "Initializing scan",
+      workerInstanceId: config.lifecycle.instanceId,
     });
 
+    // Periodic heartbeat so stale-scan watchdog knows this worker is alive.
+    heartbeatTimer = setInterval(() => {
+      void db
+        .update(scansTable)
+        .set({ heartbeatAt: new Date() })
+        .where(eq(scansTable.id, scanId))
+        .catch(() => undefined);
+    }, config.lifecycle.heartbeatIntervalMs);
+    if (typeof heartbeatTimer.unref === "function") heartbeatTimer.unref();
+
     const reporter = async (stage: string, progress: number) => {
-      await update({ currentStage: stage, progress });
+      await persistUpdate({ currentStage: stage, progress });
     };
 
-    const authToken = userId ? await getUserGithubToken(userId) : null;
-    const artifacts = await performScan(coords, reporter, authToken);
-    const result = computeScore(artifacts.signals);
+    const userToken = await resolveGithubToken(userId);
+    const effectiveToken = userToken ?? config.githubPublicToken;
 
-    await update({
+    const artifacts = await performScan(coords, reporter, effectiveToken, {
+      logger,
+      signal,
+      precomputedMeta: options?.precomputedMeta,
+      policy: options?.policy,
+      policyConfig: config.policy,
+      onGitHubRateLimit: recordGitHubRateLimit,
+    });
+
+    const scoringStart = Date.now();
+    const result = computeScore(artifacts.signals);
+    const scoringMs = Date.now() - scoringStart;
+    const durationMs = Date.now() - startMs;
+    const stageTimings = {
+      ...artifacts.stageTimings,
+      scoringMs,
+      totalMs: durationMs,
+    };
+
+    repoFullName =
+      artifacts.meta?.fullName ?? `${coords.owner}/${coords.repo}`;
+    analysisTier = artifacts.analysisTier;
+    repoSizeKb = artifacts.meta?.sizeKb ?? artifacts.signals.repoSizeKb ?? 0;
+    const headCommitSha =
+      artifacts.headCommitSha ?? options?.headCommitSha ?? null;
+    const isPrivate = Boolean(artifacts.meta?.isPrivate);
+    const completedAt = new Date();
+
+    await persistUpdate({
       status: "complete",
       progress: 100,
       currentStage: null,
@@ -69,21 +145,93 @@ export async function runScanJob(
       factors: result.factors,
       summary: result.summary,
       rawResults: artifacts.raw,
-      repoFullName: artifacts.meta?.fullName ?? `${coords.owner}/${coords.repo}`,
-      isPrivate: artifacts.meta?.isPrivate ? "true" : "false",
-      completedAt: new Date(),
+      repoFullName,
+      isPrivate: isPrivate ? "true" : "false",
+      headCommitSha,
+      analysisTier,
+      cacheHit: "false",
+      durationMs,
+      stageTimings,
+      completedAt,
+    });
+
+    // Populate L1 weighted cache for public completed scans.
+    if (deps?.cache && config.cache.enabled && !isPrivate) {
+      const isAwesome = artifacts.meta
+        ? isAwesomeOrCuratedRepo(artifacts.meta)
+        : false;
+      deps.cache.set({
+        repoFullName,
+        headCommitSha,
+        stars: artifacts.meta?.stars ?? artifacts.signals.stars ?? 0,
+        isPrivate,
+        isAwesomeOrCurated: isAwesome,
+        snapshot: {
+          repoFullName,
+          repoUrl,
+          headCommitSha,
+          analysisTier,
+          score: result.score,
+          riskLevel: result.riskLevel,
+          signals: artifacts.signals,
+          factors: result.factors,
+          summary: result.summary,
+          rawResults: artifacts.raw,
+          durationMs,
+          stageTimings,
+          completedAt,
+        },
+      });
+    }
+
+    recordScanCompleted({
+      scanId,
+      repoFullName,
+      tier: analysisTier,
+      status: "complete",
+      cacheHit: false,
+      sizeKb: repoSizeKb,
+      durationMs,
+      stageTimings,
     });
   } catch (err) {
-    logger.error({ err, scanId }, "scan job failed");
-    await update({
+    const durationMs = Date.now() - startMs;
+    logger.error({ err, scanId, repoFullName }, "scan job failed");
+    await persistUpdate({
       status: "failed",
       progress: 0,
       currentStage: null,
       errorMessage:
         err instanceof Error ? err.message : "Unknown scan failure.",
+      durationMs,
       completedAt: new Date(),
     });
+    recordScanCompleted({
+      scanId,
+      repoFullName,
+      tier: analysisTier,
+      status: "failed",
+      cacheHit: false,
+      sizeKb: repoSizeKb,
+      durationMs,
+    });
   } finally {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    unregisterActiveScan(scanId);
     releaseScanSlot();
   }
+}
+
+export function createInProcessScanDispatcher(
+  deps?: RunScanJobDeps,
+): ScanDispatcher {
+  return {
+    dispatch({ scanId, repoUrl, userId, precomputedMeta, policy, headCommitSha }) {
+      void runScanJob(scanId, repoUrl, userId, deps, {
+        precomputedMeta,
+        policy,
+        headCommitSha,
+      });
+    },
+  };
 }

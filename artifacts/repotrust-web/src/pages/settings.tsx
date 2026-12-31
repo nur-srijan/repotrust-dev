@@ -8,6 +8,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Layout } from "@/components/layout";
+import { useAppAuth } from "@/auth";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -38,8 +39,11 @@ const GithubIcon = ({ className }: { className?: string }) => (
 export function Settings() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { capabilities } = useAppAuth();
+  const githubOAuthEnabled = capabilities.githubOAuthEnabled;
+  const patEnabled = capabilities.patEnabled;
   const [token, setToken] = useState("");
-  const [showManualPat, setShowManualPat] = useState(false);
+  const [showManualPat, setShowManualPat] = useState(!githubOAuthEnabled);
   const [, setLocation] = useLocation();
 
   const { data: status, isLoading } = useGetMyGithubToken();
@@ -199,96 +203,113 @@ export function Settings() {
             </div>
           )}
 
-          {/* Primary: One-click OAuth button */}
-          <div className="space-y-3">
-            <a href="/api/auth/github/start">
-              <Button
-                className="w-full gap-2 font-bold"
-                size="lg"
-                data-testid="button-connect-github"
-              >
-                <GithubIcon className="w-5 h-5" />
-                {status?.connected
-                  ? "Re-connect with GitHub"
-                  : "Connect with GitHub"}
-              </Button>
-            </a>
-            <p className="text-xs text-center text-muted-foreground">
-              You&apos;ll be redirected to GitHub to authorize RepoTrust.
-              Requires the <span className="font-mono">repo</span> scope for
-              private repository access.
-            </p>
-          </div>
-
-          {/* Divider */}
-          <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t border-border/50" />
-            </div>
-            <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-card px-2 text-muted-foreground">
-                or use a personal access token
-              </span>
-            </div>
-          </div>
-
-          {/* Fallback: Manual PAT (collapsible) */}
-          <div>
-            <button
-              type="button"
-              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
-              onClick={() => setShowManualPat((v) => !v)}
-              data-testid="button-toggle-pat"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              Manual token (for CI / fine-grained PATs)
-              {showManualPat ? (
-                <ChevronUp className="w-3.5 h-3.5 ml-1" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 ml-1" />
-              )}
-            </button>
-
-            {showManualPat && (
-              <form onSubmit={handleSave} className="space-y-3">
-                <label
-                  htmlFor="gh-token"
-                  className="block text-xs uppercase tracking-wider font-bold text-muted-foreground"
+          {/* Primary: One-click OAuth button (only when GitHub OAuth is configured) */}
+          {githubOAuthEnabled && (
+            <div className="space-y-3">
+              <a href="/api/auth/github/start">
+                <Button
+                  className="w-full gap-2 font-bold"
+                  size="lg"
+                  data-testid="button-connect-github"
                 >
-                  {status?.connected ? "Replace token" : "Paste a new token"}
-                </label>
-                <Input
-                  id="gh-token"
-                  type="password"
-                  placeholder="ghp_… or github_pat_…"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  autoComplete="off"
-                  className="font-mono"
-                  data-testid="input-github-token"
-                />
-                <div className="flex items-center justify-between gap-4">
-                  <a
-                    href="https://github.com/settings/tokens/new?scopes=repo&description=RepoTrust"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs text-primary hover:underline inline-flex items-center gap-1"
+                  <GithubIcon className="w-5 h-5" />
+                  {status?.connected
+                    ? "Re-connect with GitHub"
+                    : "Connect with GitHub"}
+                </Button>
+              </a>
+              <p className="text-xs text-center text-muted-foreground">
+                You&apos;ll be redirected to GitHub to authorize RepoTrust.
+                Requires the <span className="font-mono">repo</span> scope for
+                private repository access.
+              </p>
+            </div>
+          )}
+
+          {/* Divider (when both OAuth and PAT are enabled) */}
+          {githubOAuthEnabled && patEnabled && (
+            <div className="relative">
+              <div className="absolute inset-0 flex items-center">
+                <span className="w-full border-t border-border/50" />
+              </div>
+              <div className="relative flex justify-center text-xs uppercase">
+                <span className="bg-card px-2 text-muted-foreground">
+                  or use a personal access token
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Personal Access Token form (collapsible when OAuth is enabled, expanded by default when OAuth is disabled) */}
+          {patEnabled && (
+            <div>
+              {githubOAuthEnabled ? (
+                <button
+                  type="button"
+                  className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
+                  onClick={() => setShowManualPat((v) => !v)}
+                  data-testid="button-toggle-pat"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Manual token (for CI / fine-grained PATs)
+                  {showManualPat ? (
+                    <ChevronUp className="w-3.5 h-3.5 ml-1" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 ml-1" />
+                  )}
+                </button>
+              ) : (
+                <p className="text-xs text-muted-foreground mb-3 flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Paste a GitHub Personal Access Token below, or configure{" "}
+                    <span className="font-mono">GITHUB_TOKEN</span> in your
+                    server environment.
+                  </span>
+                </p>
+              )}
+
+              {(showManualPat || !githubOAuthEnabled) && (
+                <form onSubmit={handleSave} className="space-y-3">
+                  <label
+                    htmlFor="gh-token"
+                    className="block text-xs uppercase tracking-wider font-bold text-muted-foreground"
                   >
-                    Create a token with <span className="font-mono">repo</span>{" "}
-                    scope
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <Button
-                    type="submit"
-                    disabled={!token.trim() || setMutation.isPending}
-                    data-testid="button-save-token"
-                  >
-                    {setMutation.isPending ? "Verifying…" : "Save token"}
-                  </Button>
-                </div>
-              </form>
-            )}
-          </div>
+                    {status?.connected ? "Replace token" : "Paste a new token"}
+                  </label>
+                  <Input
+                    id="gh-token"
+                    type="password"
+                    placeholder="ghp_… or github_pat_…"
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    autoComplete="off"
+                    className="font-mono"
+                    data-testid="input-github-token"
+                  />
+                  <div className="flex items-center justify-between gap-4">
+                    <a
+                      href="https://github.com/settings/tokens/new?scopes=repo&description=RepoTrust"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs text-primary hover:underline inline-flex items-center gap-1"
+                    >
+                      Create a token with{" "}
+                      <span className="font-mono">repo</span> scope
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <Button
+                      type="submit"
+                      disabled={!token.trim() || setMutation.isPending}
+                      data-testid="button-save-token"
+                    >
+                      {setMutation.isPending ? "Verifying…" : "Save token"}
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
         </Card>
       </div>
     </Layout>

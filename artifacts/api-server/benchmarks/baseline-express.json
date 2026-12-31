@@ -1,0 +1,235 @@
+{
+  "schemaVersion": 1,
+  "timestamp": "2026-12-04T15:08:58.248Z",
+  "target": "express",
+  "environment": {
+    "nodeVersion": "v22.20.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpus": 8,
+    "cpuModel": "Apple M2",
+    "totalMemoryMB": 16384
+  },
+  "config": {
+    "concurrency": 32,
+    "warmupMs": 1500,
+    "durationMs": 5000,
+    "keepAlive": true,
+    "host": "127.0.0.1",
+    "env": {
+      "NODE_ENV": "production",
+      "LOG_LEVEL": "silent",
+      "SCAN_RATE_LIMIT_WINDOW_MS": "500",
+      "SCAN_RATE_LIMIT_MAX": "1000000"
+    }
+  },
+  "startup": {
+    "buildMs": 150.76,
+    "startupMs": 53.96,
+    "totalBootMs": 204.91
+  },
+  "memory": {
+    "baseline": {
+      "rssBytes": 77299712,
+      "heapTotalBytes": 24330240,
+      "heapUsedBytes": 18465864,
+      "externalBytes": 3557537,
+      "arrayBuffersBytes": 86983,
+      "rssMB": 73.72,
+      "heapUsedMB": 17.61,
+      "heapTotalMB": 23.2
+    },
+    "afterWarmup": {
+      "rssBytes": 187875328,
+      "heapTotalBytes": 114245632,
+      "heapUsedBytes": 42897976,
+      "externalBytes": 3712460,
+      "arrayBuffersBytes": 92483,
+      "rssMB": 179.17,
+      "heapUsedMB": 40.91,
+      "heapTotalMB": 108.95
+    },
+    "afterBench": {
+      "rssBytes": 198017024,
+      "heapTotalBytes": 107429888,
+      "heapUsedBytes": 82101056,
+      "externalBytes": 3706966,
+      "arrayBuffersBytes": 93525,
+      "rssMB": 188.84,
+      "heapUsedMB": 78.3,
+      "heapTotalMB": 102.45
+    }
+  },
+  "workloads": [
+    {
+      "name": "healthz_get",
+      "description": "GET /api/healthz (JSON serialization + Zod response parse)",
+      "method": "GET",
+      "path": "/api/healthz",
+      "expectedStatus": 200,
+      "concurrency": 32,
+      "durationMs": 5004.798,
+      "requests": 33066,
+      "errors": 0,
+      "statusCounts": {
+        "200": 33066
+      },
+      "reqPerSec": 6606.86,
+      "bytesPerSec": 99102.91,
+      "latencyMs": {
+        "min": 0.385,
+        "avg": 4.837,
+        "p50": 4.56,
+        "p95": 7.849,
+        "p99": 9.857,
+        "max": 23.403
+      },
+      "serverMemoryAfter": {
+        "rssBytes": 194150400,
+        "heapTotalBytes": 128024576,
+        "heapUsedBytes": 77078432,
+        "externalBytes": 3745452,
+        "arrayBuffersBytes": 130191,
+        "rssMB": 185.16,
+        "heapUsedMB": 73.51,
+        "heapTotalMB": 122.09
+      }
+    },
+    {
+      "name": "scans_post_validation_400",
+      "description": "POST /api/scans (JSON body parse + optionalAuth + rate-limit + Zod + 400 JSON)",
+      "method": "POST",
+      "path": "/api/scans",
+      "expectedStatus": 400,
+      "concurrency": 32,
+      "durationMs": 5004.953,
+      "requests": 29595,
+      "errors": 0,
+      "statusCounts": {
+        "400": 29595
+      },
+      "reqPerSec": 5913.14,
+      "bytesPerSec": 319309.68,
+      "latencyMs": {
+        "min": 0.49,
+        "avg": 5.404,
+        "p50": 5.223,
+        "p95": 8.115,
+        "p99": 9.756,
+        "max": 36.56
+      },
+      "serverMemoryAfter": {
+        "rssBytes": 195444736,
+        "heapTotalBytes": 131956736,
+        "heapUsedBytes": 74768040,
+        "externalBytes": 3736297,
+        "arrayBuffersBytes": 121676,
+        "rssMB": 186.39,
+        "heapUsedMB": 71.3,
+        "heapTotalMB": 125.84
+      }
+    },
+    {
+      "name": "scans_get_unauth_401",
+      "description": "GET /api/scans (Clerk auth middleware + requireAuth 401 JSON)",
+      "method": "GET",
+      "path": "/api/scans",
+      "expectedStatus": 401,
+      "concurrency": 32,
+      "durationMs": 5009.359,
+      "requests": 33339,
+      "errors": 0,
+      "statusCounts": {
+        "401": 33339
+      },
+      "reqPerSec": 6655.34,
+      "bytesPerSec": 159728.21,
+      "latencyMs": {
+        "min": 0.419,
+        "avg": 4.8,
+        "p50": 4.619,
+        "p95": 7.52,
+        "p99": 8.945,
+        "max": 55.048
+      },
+      "serverMemoryAfter": {
+        "rssBytes": 195477504,
+        "heapTotalBytes": 129859584,
+        "heapUsedBytes": 23003032,
+        "externalBytes": 3707928,
+        "arrayBuffersBytes": 93847,
+        "rssMB": 186.42,
+        "heapUsedMB": 21.94,
+        "heapTotalMB": 123.84
+      }
+    },
+    {
+      "name": "not_found_404",
+      "description": "GET /api/nonexistent (full middleware pipeline + 404 miss)",
+      "method": "GET",
+      "path": "/api/nonexistent",
+      "expectedStatus": 404,
+      "concurrency": 32,
+      "durationMs": 5002.261,
+      "requests": 35544,
+      "errors": 0,
+      "statusCounts": {
+        "404": 35544
+      },
+      "reqPerSec": 7105.59,
+      "bytesPerSec": 1094260.28,
+      "latencyMs": {
+        "min": 2.597,
+        "avg": 4.498,
+        "p50": 4.36,
+        "p95": 5.75,
+        "p99": 7.331,
+        "max": 11.284
+      },
+      "serverMemoryAfter": {
+        "rssBytes": 196739072,
+        "heapTotalBytes": 131694592,
+        "heapUsedBytes": 93850480,
+        "externalBytes": 3713772,
+        "arrayBuffersBytes": 97851,
+        "rssMB": 187.63,
+        "heapUsedMB": 89.5,
+        "heapTotalMB": 125.59
+      }
+    },
+    {
+      "name": "cors_preflight_options",
+      "description": "OPTIONS /api/healthz (CORS preflight 204)",
+      "method": "OPTIONS",
+      "path": "/api/healthz",
+      "expectedStatus": 204,
+      "concurrency": 32,
+      "durationMs": 5002.22,
+      "requests": 68193,
+      "errors": 0,
+      "statusCounts": {
+        "204": 68193
+      },
+      "reqPerSec": 13632.55,
+      "bytesPerSec": 0,
+      "latencyMs": {
+        "min": 0.479,
+        "avg": 2.342,
+        "p50": 2.109,
+        "p95": 3.585,
+        "p99": 4.614,
+        "max": 6.679
+      },
+      "serverMemoryAfter": {
+        "rssBytes": 198017024,
+        "heapTotalBytes": 107167744,
+        "heapUsedBytes": 82070896,
+        "externalBytes": 3706948,
+        "arrayBuffersBytes": 93507,
+        "rssMB": 188.84,
+        "heapUsedMB": 78.27,
+        "heapTotalMB": 102.2
+      }
+    }
+  ]
+}

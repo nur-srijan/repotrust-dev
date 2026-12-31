@@ -7,6 +7,7 @@
  */
 import type { Findings } from "./findings";
 import type { RiskLevel } from "./riskLevel";
+import type { ScanAnalysisTier } from "./scanAnalysisTier";
 import type { Scanners } from "./scanners";
 import type { ScanSignals } from "./scanSignals";
 import type { ScanStatus } from "./scanStatus";
@@ -29,6 +30,10 @@ export interface Scan {
   factors: ScoreFactor[];
   summary?: string | null;
   errorMessage?: string | null;
+  analysisTier?: ScanAnalysisTier;
+  cacheHit?: boolean;
+  headCommitSha?: string | null;
+  durationMs?: number | null;
   createdAt: Date;
   completedAt?: Date | null;
 }

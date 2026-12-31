@@ -16,6 +16,26 @@ export const HealthCheckResponse = zod.object({
 });
 
 /**
+ * Verifies PostgreSQL connectivity and that the server is not shutting down
+ * @summary Readiness check
+ */
+export const ReadinessCheckResponse = zod.object({
+  status: zod.string(),
+});
+
+/**
+ * Returns active authentication mode, optional Clerk client settings, and GitHub integration capabilities.
+ * @summary Get runtime server capabilities
+ */
+export const GetCapabilitiesResponse = zod.object({
+  authMode: zod.enum(["local", "clerk"]),
+  clerkPublishableKey: zod.string().nullable(),
+  clerkProxyUrl: zod.string().nullable(),
+  githubOAuthEnabled: zod.boolean(),
+  patEnabled: zod.boolean(),
+});
+
+/**
  * Returns recently submitted scans, newest first
  * @summary List recent scans
  */
@@ -50,12 +70,18 @@ export const ListScansResponse = zod.array(ListScansResponseItem);
  * Creates a new scan record and runs the scan asynchronously
  * @summary Submit a repository for scanning
  */
+export const createScanBodyForceRefreshDefault = false;
+
 export const CreateScanBody = zod.object({
   repoUrl: zod
     .string()
     .describe(
       "GitHub repository URL (public or private - private requires configured GitHub token)",
     ),
+  forceRefresh: zod
+    .boolean()
+    .default(createScanBodyForceRefreshDefault)
+    .describe("Bypass cached scan results and force a fresh analysis"),
 });
 
 /**
@@ -251,8 +277,19 @@ export const GetScanResponse = zod.object({
   ),
   summary: zod.string().nullish(),
   errorMessage: zod.string().nullish(),
+  analysisTier: zod.enum(["light", "standard", "full"]).nullish(),
+  cacheHit: zod.boolean().optional(),
+  headCommitSha: zod.string().nullish(),
+  durationMs: zod.number().nullish(),
   createdAt: zod.coerce.date(),
   completedAt: zod.coerce.date().nullish(),
+});
+
+/**
+ * @summary Get markdown debug report for a scan
+ */
+export const GetScanDebugReportParams = zod.object({
+  id: zod.coerce.string(),
 });
 
 /**

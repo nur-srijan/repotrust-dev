@@ -27,11 +27,17 @@ export function ScanDetail() {
     query: {
       queryKey: getGetScanQueryKey(id),
       enabled: !!id,
+      retry: 3,
       refetchInterval: (q) => {
         const status = q.state.data?.status;
-        return status === "pending" || status === "running" ? 1500 : false;
-      }
-    }
+        if (status !== "pending" && status !== "running") return false;
+        // Back off gently on transient network/restart errors instead of hammering.
+        if (q.state.errorUpdateCount > 0) {
+          return Math.min(10_000, 1500 * Math.pow(2, q.state.errorUpdateCount));
+        }
+        return 1500;
+      },
+    },
   });
 
   const createScan = useCreateScan({
@@ -59,7 +65,7 @@ export function ScanDetail() {
 
   const handleRescan = () => {
     if (!scan) return;
-    createScan.mutate({ data: { repoUrl: scan.repoUrl } });
+    createScan.mutate({ data: { repoUrl: scan.repoUrl, forceRefresh: true } });
   };
 
   const handleExportJson = () => {
@@ -131,6 +137,16 @@ export function ScanDetail() {
           </a>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
+          {!isRunning && !isFailed && scan.cacheHit && (
+            <span className="text-xs px-2.5 py-1 rounded border border-primary/30 bg-primary/10 text-primary font-mono">
+              Cached
+            </span>
+          )}
+          {!isRunning && !isFailed && scan.analysisTier && scan.analysisTier !== "full" && (
+            <span className="text-xs px-2.5 py-1 rounded border border-border bg-muted/50 text-muted-foreground font-mono uppercase">
+              {scan.analysisTier} scan
+            </span>
+          )}
           {!isRunning && !isFailed && scan.riskLevel && (
             <RiskBadge risk={scan.riskLevel} className="text-sm px-4 py-1" />
           )}
