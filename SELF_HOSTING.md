@@ -1,56 +1,45 @@
 # Self-Hosting RepoTrust
 
-This guide covers how to deploy RepoTrust using Docker, either locally or on a cloud provider like Google Cloud Run.
+This guide covers how to deploy RepoTrust using Docker, either locally with Docker Compose or on a cloud platform such as Google Cloud Run.
 
 ## Prerequisites
 
-1.  **Docker**: Ensure Docker is installed and running on your system.
-2.  **GitHub OAuth App**:
-    *   Go to [GitHub Developer Settings](https://github.com/settings/developers) -> OAuth Apps.
-    *   Create a new OAuth App.
-    *   **Homepage URL**: Your app URL (e.g., `http://localhost:8080` for local testing).
-    *   **Authorization callback URL**: `https://<YOUR_APP_URL>/api/auth/github/callback`.
-3.  **Clerk Account**:
-    *   Set up a project at [Clerk](https://clerk.com).
-    *   Obtain your Publishable Key and Secret Key.
+1. **Docker**: Ensure Docker (with Buildx / Docker Compose) is installed and running.
+2. *(Optional)* **GitHub Personal Access Token (PAT)**: Only required if you want to scan **private** repositories. You can supply `GITHUB_TOKEN` as an environment variable or save a PAT in the UI under **Settings** (`/settings`).
+3. *(Optional, Hosted Multi-User Only)* **Clerk & GitHub OAuth**: Self-hosted deployments run in single-user `local` mode by default and **do not require Clerk or a GitHub OAuth App**. Database migrations run automatically on startup.
 
 ## Environment Variables
 
-Create a `.env` file in the root directory (see `.env.example` for a template).
+For local Docker Compose, no `.env` file is required — RepoTrust boots in `local` mode out of the box. To customize settings or run a standalone container, copy `.env.example` to `.env`:
 
-| Variable | Description |
-| :--- | :--- |
-| `DATABASE_URL` | PostgreSQL connection string (Supabase or local). |
-| `VITE_CLERK_PUBLISHABLE_KEY` | Your Clerk Publishable Key. |
-| `CLERK_SECRET_KEY` | Your Clerk Secret Key. |
-| `GITHUB_CLIENT_ID` | From your GitHub OAuth App. |
-| `GITHUB_CLIENT_SECRET` | From your GitHub OAuth App. |
-| `GITHUB_OAUTH_STATE_SECRET` | A random 32+ character string for CSRF protection. |
-| `APP_URL` | The public URL where the app is hosted (e.g. `http://localhost:8080`). |
+| Variable | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `DATABASE_URL` | Yes (standalone) | Set by Compose | PostgreSQL connection string. |
+| `AUTH_MODE` | No | Auto (`local` if no `CLERK_SECRET_KEY`, else `clerk`) | `local` (single-user, zero Clerk) or `clerk` (multi-user). |
+| `GITHUB_TOKEN` | No | — | Optional GitHub PAT (`repo` scope) fallback for private repo scans in `local` mode. |
+| `PORT` | No | `8080` | HTTP listen port. |
+| `TRUST_PROXY` | No | `1` | Upstream proxy hops (`1`, `2`, `true`, `false`, or CIDR list). |
+| `CORS_ORIGIN` | No | Reflective (`*`) | Comma-separated allowed origins, or `false` to disable. |
+| `CLERK_PUBLISHABLE_KEY` | Clerk mode only | — | Runtime Clerk Publishable Key (served via `/api/capabilities`). |
+| `CLERK_SECRET_KEY` | Clerk mode only | — | Clerk Secret Key. |
+| `CLERK_PROXY_URL` | No | — | Optional Clerk Frontend API proxy URL. |
+| `GITHUB_CLIENT_ID` | OAuth only | — | GitHub OAuth App Client ID. |
+| `GITHUB_CLIENT_SECRET` | OAuth only | — | GitHub OAuth App Client Secret. |
+| `GITHUB_OAUTH_STATE_SECRET` | OAuth only | — | Random 32+ char secret for HMAC OAuth state signing. |
+| `APP_URL` | OAuth only | `http://localhost:8080` | Public URL of your app (no trailing slash). |
 
-## Local Deployment (Docker)
+## Local Deployment (Docker Compose)
 
-### Deployment with Docker Compose (Recommended)
+1. **Clone the repository**:
+   ```bash
+   git clone https://github.com/your-username/RepoTrust.git
+   cd RepoTrust
+   ```
 
-The easiest way to self-host RepoTrust is using Docker Compose. This will set up both the application and a PostgreSQL database automatically.
-
-1.  **Clone the repository**:
-    ```bash
-    git clone https://github.com/your-username/RepoTrust.git
-    cd RepoTrust
-    ```
-
-2.  **Configure Environment Variables**:
-    Copy the example environment file and fill in your secrets (Clerk, GitHub, etc.):
-    ```bash
-    cp .env.example .env
-    # Edit .env with your favorite editor
-    ```
-
-3.  **Start the application**:
-    ```bash
-    docker-compose up -d --build
-    ```
+2. **Start the application** (database schema is initialized automatically on first boot):
+   ```bash
+   docker compose up -d --build
+   ```
 
 The app will be available at `http://localhost:8080`.
 
@@ -58,12 +47,22 @@ The app will be available at `http://localhost:8080`.
 
 If you already have a PostgreSQL database and want to run only the application container:
 
-### 1. Build the Image
+### 1. Build the Multi-Arch Image (`amd64` / `arm64`)
 ```bash
 docker build -t repotrust .
 ```
 
 ### 2. Run the Container
+Minimal self-hosted run (zero Clerk keys needed):
+```bash
+docker run -d \
+  -p 8080:8080 \
+  -e DATABASE_URL="postgresql://user:password@host:5432/repotrust" \
+  --name repotrust-app \
+  repotrust
+```
+
+Or with an env file:
 ```bash
 docker run -d \
   -p 8080:8080 \
@@ -74,21 +73,17 @@ docker run -d \
 
 ## Cloud Deployment (Google Cloud Run)
 
-RepoTrust is optimized for Cloud Run. 
+RepoTrust builds cleanly for both `linux/amd64` and `linux/arm64` and loads Clerk/OAuth config at runtime (no build-time secret args required).
 
-1.  **Build and Push**: Use Google Cloud Build or push your image to Google Artifact Registry.
-2.  **Deploy**:
-    *   **Memory**: Allocate at least **2GB RAM** (Semgrep and Trivy can be memory-intensive).
-    *   **CPU**: Allocate at least **2 vCPUs**.
-    *   **Ingress**: Allow all traffic.
-    *   **Env Vars**: Configure the environment variables listed above in the Cloud Run console.
+1. **Build and Push**: Build for `linux/amd64` (e.g. `docker buildx build --platform linux/amd64 ...`) or use Google Cloud Build and push to Google Artifact Registry.
+2. **Deploy**:
+   * **Memory**: Allocate at least **2GB RAM** (Semgrep and Trivy can be memory-intensive).
+   * **CPU**: Allocate at least **2 vCPUs**.
+   * **Ingress**: Allow all traffic.
+   * **Env Vars**: Configure `DATABASE_URL`, and for multi-user hosted deployments add `AUTH_MODE=clerk`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, and optional GitHub OAuth vars (`TRUST_PROXY` as needed for Cloud Run).
 
 ## Updating the App
 
-To update, pull the latest code, rebuild the image, and restart the container:
 ```bash
-docker stop repotrust-app
-docker rm repotrust-app
-docker build -t repotrust .
-docker run -d -p 8080:8080 --env-file .env --name repotrust-app repotrust
+docker compose up -d --build
 ```

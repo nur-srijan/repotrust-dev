@@ -43,6 +43,14 @@ export const LOW_CONFIDENCE_PATH_SEGMENTS = new Set([
   "demos",
   "testdata",
   "testcases",
+  "bundled",
+  "mcp",
+  "skill",
+  "skills",
+  "md",
+  "mdx",
+  "txt",
+  "csv",
 ]);
 
 export const HIGH_CONFIDENCE_PATH_SEGMENTS = new Set([
@@ -92,6 +100,13 @@ export const KEYWORD_INDICATORS = new Set([
   "example",
   "dummy",
   "test",
+  "tests",
+  "testdata",
+  "fixture",
+  "fixtures",
+  "mock",
+  "mocks",
+  "stubs",
   "fake",
   "sample",
   "placeholder",
@@ -104,6 +119,9 @@ export const KEYWORD_INDICATORS = new Set([
   "xxxx",
   "1234",
   "abcd",
+  "bundled",
+  "mcp",
+  "skill",
 ]);
 
 export const KEYWORD_FOUND_SCORE = 0.0;
@@ -165,7 +183,7 @@ export const DEFAULT_SEVERITY = 0.7;
 // The maximum penalty (in trust-score points) that Gitleaks findings can
 // contribute. This replaces the old `15 + secretsFound * 3` formula.
 
-export const GITLEAKS_MAX_PENALTY = 30;
+export const GITLEAKS_MAX_PENALTY = 15;
 /**
  * The risk value at which the full MAX_PENALTY is applied.
  * Tuned so that ~5 high-confidence real credentials hit max penalty,

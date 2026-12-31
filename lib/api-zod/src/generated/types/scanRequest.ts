@@ -9,4 +9,6 @@
 export interface ScanRequest {
   /** GitHub repository URL (public or private - private requires configured GitHub token) */
   repoUrl: string;
+  /** Bypass cached scan results and force a fresh analysis */
+  forceRefresh?: boolean;
 }

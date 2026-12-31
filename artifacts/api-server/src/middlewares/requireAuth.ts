@@ -1,38 +1,20 @@
-import type { Request, Response, NextFunction } from "express";
-import { getAuth } from "@clerk/express";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { clerkAuthAdapter } from "../auth/clerk";
 
-export interface AuthedRequest extends Request {
-  userId?: string;
+export type AuthedRequest = FastifyRequest;
+
+export async function requireAuth(
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<void> {
+  const adapter = request.server?.auth ?? clerkAuthAdapter;
+  return adapter.requireAuth(request, reply);
 }
 
-export function requireAuth(
-  req: AuthedRequest,
-  res: Response,
-  next: NextFunction,
-): void {
-  const auth = getAuth(req);
-  const userId =
-    (auth?.sessionClaims as { userId?: string } | undefined)?.userId ||
-    auth?.userId;
-  if (!userId) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
-  req.userId = userId;
-  next();
-}
-
-export function optionalAuth(
-  req: AuthedRequest,
-  _res: Response,
-  next: NextFunction,
-): void {
-  const auth = getAuth(req);
-  const userId =
-    (auth?.sessionClaims as { userId?: string } | undefined)?.userId ||
-    auth?.userId;
-  if (userId) {
-    req.userId = userId;
-  }
-  next();
+export async function optionalAuth(
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<void> {
+  const adapter = request.server?.auth ?? clerkAuthAdapter;
+  return adapter.optionalAuth(request, reply);
 }

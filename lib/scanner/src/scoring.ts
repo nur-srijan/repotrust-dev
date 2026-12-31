@@ -129,12 +129,12 @@ export function computeScore(signals: Signals): ScoringResult {
 
   // Static analysis findings
   if (signals.staticIssues > 0) {
-    const impact = Math.min(12, Math.ceil(signals.staticIssues / 5));
+    const impact = Math.min(25, Math.ceil(signals.staticIssues / 2));
     factors.push({
       key: "static_issues",
       label: "Static analysis findings",
       impact,
-      severity: signals.staticIssues > 20 ? "high" : "medium",
+      severity: signals.staticIssues > 40 ? "critical" : signals.staticIssues > 20 ? "high" : "medium",
       explanation: `${signals.staticIssues} pattern matches from static code analysis. Includes security smells, anti-patterns, and code-quality flags.`,
       value: String(signals.staticIssues),
     });

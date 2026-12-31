@@ -6,6 +6,8 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./authMode";
+export * from "./capabilitiesResponse";
 export * from "./errorResponse";
 export * from "./findings";
 export * from "./githubTokenBody";
@@ -14,6 +16,7 @@ export * from "./healthStatus";
 export * from "./listScansParams";
 export * from "./riskLevel";
 export * from "./scan";
+export * from "./scanAnalysisTier";
 export * from "./scannerInfo";
 export * from "./scanners";
 export * from "./scanRequest";

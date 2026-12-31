@@ -97,15 +97,9 @@ function computeFindingConfidence(finding: GitleaksFinding): ConfidenceResult {
   };
 
   // Weighted sum across all factors
-  const confidence = Object.entries(factorScores).reduce((acc, [key, score]) => {
+  let confidence = Object.entries(factorScores).reduce((acc, [key, score]) => {
     return acc + score * (CONFIDENCE_WEIGHTS[key] ?? 0);
   }, 0);
-
-  const normalisedRuleId = normaliseRuleId(finding.ruleId);
-  const impact = RULE_IMPACT[normalisedRuleId] ?? DEFAULT_IMPACT;
-  const severity = DEFAULT_SEVERITY;
-
-  const finalScore = severity * confidence * impact;
 
   const reasons = [
     path.reason,
@@ -114,6 +108,20 @@ function computeFindingConfidence(finding: GitleaksFinding): ConfidenceResult {
     keyword.reason,
     density.reason,
   ].filter(Boolean);
+
+  // Hard override: If the path strongly indicates a fixture AND
+  // (it has fixture keywords OR it is highly repeated), cap the maximum
+  // confidence to virtually eliminate its impact.
+  if (path.score === 0.0 && (keyword.score === 0.0 || uniqueness.score === 0.0)) {
+    confidence = Math.min(confidence, 0.01);
+    reasons.push("Confidence strictly capped (0.01) due to low-trust path combined with fixture keywords or high repetition.");
+  }
+
+  const normalisedRuleId = normaliseRuleId(finding.ruleId);
+  const impact = RULE_IMPACT[normalisedRuleId] ?? DEFAULT_IMPACT;
+  const severity = DEFAULT_SEVERITY;
+
+  const finalScore = severity * confidence * impact;
 
   return {
     confidence: Math.min(1.0, Math.max(0.0, confidence)),

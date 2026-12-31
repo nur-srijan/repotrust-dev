@@ -19,6 +19,7 @@ type KeywordInput = {
   description: string | null;
   redactedPreview: string | null;
   ruleId: string;
+  secret?: string | null;
 };
 
 export function keywordFactor(finding: KeywordInput): {
@@ -42,6 +43,21 @@ export function keywordFactor(finding: KeywordInput): {
     const re = new RegExp(`(?<![a-z0-9])${keyword}(?![a-z0-9])`, "i");
     if (re.test(corpus)) {
       matched.push(keyword);
+    }
+  }
+
+  // Explicit check for trailing dots or common placeholder strings inside the secret
+  if (finding.secret) {
+    if (finding.secret.includes("...")) {
+      matched.push("...");
+    }
+    const secretLower = finding.secret.toLowerCase();
+    if (
+      secretLower.includes("your_api_key") ||
+      secretLower.includes("your_token") ||
+      secretLower.includes("your_secret")
+    ) {
+      matched.push("placeholder_secret");
     }
   }
 

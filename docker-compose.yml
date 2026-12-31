@@ -11,6 +11,11 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d repotrust"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   app:
     image: repotrust
@@ -18,24 +23,33 @@ services:
     restart: always
     build:
       context: .
-      args:
-        - VITE_CLERK_PUBLISHABLE_KEY=${VITE_CLERK_PUBLISHABLE_KEY}
-        - VITE_CLERK_PROXY_URL=${VITE_CLERK_PROXY_URL}
     ports:
       - "8080:8080"
     environment:
       - DATABASE_URL=postgresql://user:password@db:5432/repotrust
-      - VITE_CLERK_PUBLISHABLE_KEY=${VITE_CLERK_PUBLISHABLE_KEY}
-      - CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY}
-      - CLERK_SECRET_KEY=${CLERK_SECRET_KEY}
-      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}
-      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
-      - GITHUB_OAUTH_STATE_SECRET=${GITHUB_OAUTH_STATE_SECRET}
+      - AUTH_MODE=${AUTH_MODE:-}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-}
+      - CLERK_SECRET_KEY=${CLERK_SECRET_KEY:-}
+      - CLERK_PROXY_URL=${CLERK_PROXY_URL:-}
+      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
+      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
+      - GITHUB_OAUTH_STATE_SECRET=${GITHUB_OAUTH_STATE_SECRET:-}
       - APP_URL=${APP_URL:-http://localhost:8080}
+      - TRUST_PROXY=${TRUST_PROXY:-1}
+      - CORS_ORIGIN=${CORS_ORIGIN:-}
+      - GITHUB_PUBLIC_TOKEN=${GITHUB_PUBLIC_TOKEN:-}
+      - ALLOW_UNLIMITED_LOCAL_SCANS=${ALLOW_UNLIMITED_LOCAL_SCANS:-false}
+      - MAX_REPO_SIZE_KB=${MAX_REPO_SIZE_KB:-300000}
+      - SCAN_CACHE_ENABLED=${SCAN_CACHE_ENABLED:-true}
+      - SCAN_CACHE_TTL_MS=${SCAN_CACHE_TTL_MS:-86400000}
+      - ENABLE_METRICS=${ENABLE_METRICS:-true}
+      - METRICS_TOKEN=${METRICS_TOKEN:-}
       - PORT=8080
       - NODE_ENV=production
     depends_on:
-      - db
+      db:
+        condition: service_healthy
 
 volumes:
   postgres_data:

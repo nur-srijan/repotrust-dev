@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: capabilities
+    description: Server capabilities and auth configuration
   - name: scans
     description: Repository scan operations
 paths:
@@ -26,6 +28,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /readyz:
+    get:
+      operationId: readinessCheck
+      tags: [health]
+      summary: Readiness check
+      description: Verifies PostgreSQL connectivity and that the server is not shutting down
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+        "503":
+          description: Not ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /capabilities:
+    get:
+      operationId: getCapabilities
+      tags: [capabilities]
+      summary: Get runtime server capabilities
+      description: Returns active authentication mode, optional Clerk client settings, and GitHub integration capabilities.
+      responses:
+        "200":
+          description: Server capabilities
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilitiesResponse"
   /scans:
     get:
       operationId: listScans
@@ -74,6 +108,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Scan"
+        "422":
+          description: Repository denied by scan policy (e.g., too large or empty)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /scans/{id}:
     get:
       operationId: getScan
@@ -94,6 +134,30 @@ paths:
                 $ref: "#/components/schemas/Scan"
         "401":
           description: Not authenticated
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /scans/{id}/debug:
+    get:
+      operationId: getScanDebugReport
+      tags: [scans]
+      summary: Get markdown debug report for a scan
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Markdown debug report
+          content:
+            text/markdown:
+              schema:
+                type: string
         "404":
           description: Not found
           content:
@@ -154,6 +218,30 @@ components:
           type: string
       required:
         - status
+    AuthMode:
+      type: string
+      enum: [local, clerk]
+    CapabilitiesResponse:
+      type: object
+      properties:
+        authMode:
+          $ref: "#/components/schemas/AuthMode"
+        clerkPublishableKey:
+          type: string
+          nullable: true
+        clerkProxyUrl:
+          type: string
+          nullable: true
+        githubOAuthEnabled:
+          type: boolean
+        patEnabled:
+          type: boolean
+      required:
+        - authMode
+        - clerkPublishableKey
+        - clerkProxyUrl
+        - githubOAuthEnabled
+        - patEnabled
     ErrorResponse:
       type: object
       properties:
@@ -168,6 +256,10 @@ components:
           type: string
           description: GitHub repository URL (public or private - private requires configured GitHub token)
           example: "https://github.com/expressjs/express"
+        forceRefresh:
+          type: boolean
+          description: Bypass cached scan results and force a fresh analysis
+          default: false
       required:
         - repoUrl
     GithubTokenStatus:
@@ -479,6 +571,18 @@ components:
           nullable: true
         errorMessage:
           type: string
+          nullable: true
+        analysisTier:
+          type: string
+          enum: [light, standard, full]
+          nullable: true
+        cacheHit:
+          type: boolean
+        headCommitSha:
+          type: string
+          nullable: true
+        durationMs:
+          type: integer
           nullable: true
         createdAt:
           type: string

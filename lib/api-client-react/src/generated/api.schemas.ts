@@ -9,6 +9,21 @@ export interface HealthStatus {
   status: string;
 }
 
+export type AuthMode = (typeof AuthMode)[keyof typeof AuthMode];
+
+export const AuthMode = {
+  local: "local",
+  clerk: "clerk",
+} as const;
+
+export interface CapabilitiesResponse {
+  authMode: AuthMode;
+  clerkPublishableKey: string | null;
+  clerkProxyUrl: string | null;
+  githubOAuthEnabled: boolean;
+  patEnabled: boolean;
+}
+
 export interface ErrorResponse {
   error: string;
 }
@@ -16,6 +31,8 @@ export interface ErrorResponse {
 export interface ScanRequest {
   /** GitHub repository URL (public or private - private requires configured GitHub token) */
   repoUrl: string;
+  /** Bypass cached scan results and force a fresh analysis */
+  forceRefresh?: boolean;
 }
 
 export interface GithubTokenStatus {
@@ -201,6 +218,16 @@ export interface Findings {
   staticIssues: StaticFinding[];
 }
 
+export type ScanAnalysisTier =
+  | (typeof ScanAnalysisTier)[keyof typeof ScanAnalysisTier]
+  | null;
+
+export const ScanAnalysisTier = {
+  light: "light",
+  standard: "standard",
+  full: "full",
+} as const;
+
 export interface Scan {
   id: string;
   repoUrl: string;
@@ -218,6 +245,10 @@ export interface Scan {
   factors: ScoreFactor[];
   summary?: string | null;
   errorMessage?: string | null;
+  analysisTier?: ScanAnalysisTier;
+  cacheHit?: boolean;
+  headCommitSha?: string | null;
+  durationMs?: number | null;
   createdAt: string;
   completedAt?: string | null;
 }

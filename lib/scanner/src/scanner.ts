@@ -2,9 +2,17 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm, readFile, readdir, stat, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { logger } from "./logger";
+import { noopLogger, type ScannerLogger } from "./logger.js";
+import {
+  evaluateRepoPolicy,
+  type AnalysisTier,
+  type RepoPolicyConfig,
+  type RepoPolicyDecision,
+} from "./policy.js";
+import { isTrivyDbReady, waitForTrivyReady } from "./trivy-warmer.js";
 import { computeGitleaksConfidence } from "./signals/gitleaks-confidence.js";
 import type { EnrichedFinding } from "./signals/types.js";
+import { computeSemgrepConfidence } from "./signals/semgrep-confidence.js";
 
 export type RepoMeta = {
   fullName: string | null;
@@ -18,6 +26,9 @@ export type RepoMeta = {
   ownerLogin: string | null;
   repoName: string | null;
   isPrivate: boolean;
+  topics: string[];
+  archived: boolean;
+  isFork: boolean;
 };
 
 export type GhSignals = {
@@ -25,7 +36,25 @@ export type GhSignals = {
   contributorCount: number;
   commitCount: number;
   lastCommitDays: number;
+  headCommitSha: string | null;
 };
+
+export interface GitHubRateLimitInfo {
+  remaining: number | null;
+  limit: number | null;
+  resetAt: number | null;
+}
+
+export interface StageTimings {
+  metaMs: number;
+  githubSignalsMs: number;
+  cloneMs: number;
+  gitleaksMs: number;
+  semgrepMs: number;
+  trivyMs: number;
+  scoringMs: number;
+  totalMs: number;
+}
 
 export type RepoCoords = { owner: string; repo: string };
 
@@ -51,52 +80,201 @@ export function parseRepoUrl(input: string): RepoCoords | null {
   }
 }
 
-type RunResult = { code: number; stdout: string; stderr: string };
+export type RunResult = {
+  code: number;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  aborted: boolean;
+  stdoutTruncated: boolean;
+};
 
-function run(
+const DEFAULT_MAX_STDOUT_BYTES = 20 * 1024 * 1024; // 20 MB cap to prevent OOM
+const DEFAULT_MAX_STDERR_BYTES = 256 * 1024; // 256 KB cap
+const DEFAULT_HTTP_TIMEOUT_MS = 10_000;
+
+function killProcessGroup(child: ReturnType<typeof spawn>): void {
+  try {
+    if (process.platform !== "win32" && child.pid) {
+      process.kill(-child.pid, "SIGKILL");
+      return;
+    }
+  } catch {
+    /* fallback to direct kill */
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    /* ignore */
+  }
+}
+
+export function runBoundedSubprocess(
   cmd: string,
   args: string[],
-  opts: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
+  opts: {
+    cwd?: string;
+    timeoutMs?: number;
+    env?: NodeJS.ProcessEnv;
+    maxStdoutBytes?: number;
+    maxStderrBytes?: number;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<RunResult> {
   return new Promise((resolve) => {
+    if (opts.signal?.aborted) {
+      resolve({
+        code: -1,
+        stdout: "",
+        stderr: "Aborted",
+        timedOut: false,
+        aborted: true,
+        stdoutTruncated: false,
+      });
+      return;
+    }
+
     let settled = false;
+    let timedOut = false;
+    let aborted = false;
+    let stdoutTruncated = false;
+
+    const maxStdout = opts.maxStdoutBytes ?? DEFAULT_MAX_STDOUT_BYTES;
+    const maxStderr = opts.maxStderrBytes ?? DEFAULT_MAX_STDERR_BYTES;
+
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
       env: opts.env ?? process.env,
       stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
     });
-    let stdout = "";
-    let stderr = "";
+
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    const stderrChunks: Buffer[] = [];
+    let stderrBytes = 0;
+
     let timer: NodeJS.Timeout | null = null;
+
+    const onAbort = () => {
+      if (!settled) {
+        aborted = true;
+        killProcessGroup(child);
+      }
+    };
+    if (opts.signal) {
+      opts.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
     if (opts.timeoutMs) {
       timer = setTimeout(() => {
         if (!settled) {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            /* ignore */
-          }
+          timedOut = true;
+          killProcessGroup(child);
         }
       }, opts.timeoutMs);
+      if (typeof timer.unref === "function") timer.unref();
     }
-    child.stdout.on("data", (d) => {
-      stdout += d.toString();
+
+    child.stdout.on("data", (d: Buffer) => {
+      if (stdoutBytes >= maxStdout) {
+        stdoutTruncated = true;
+        return;
+      }
+      const remaining = maxStdout - stdoutBytes;
+      if (d.length > remaining) {
+        stdoutChunks.push(d.subarray(0, remaining));
+        stdoutBytes = maxStdout;
+        stdoutTruncated = true;
+      } else {
+        stdoutChunks.push(d);
+        stdoutBytes += d.length;
+      }
     });
-    child.stderr.on("data", (d) => {
-      stderr += d.toString();
+
+    child.stderr.on("data", (d: Buffer) => {
+      if (stderrBytes >= maxStderr) return;
+      const remaining = maxStderr - stderrBytes;
+      if (d.length > remaining) {
+        stderrChunks.push(d.subarray(0, remaining));
+        stderrBytes = maxStderr;
+      } else {
+        stderrChunks.push(d);
+        stderrBytes += d.length;
+      }
     });
+
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      if (opts.signal) opts.signal.removeEventListener("abort", onAbort);
+    };
+
     child.on("error", (err) => {
       if (settled) return;
       settled = true;
-      if (timer) clearTimeout(timer);
-      resolve({ code: -1, stdout, stderr: stderr + String(err) });
+      cleanup();
+      resolve({
+        code: -1,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8") + String(err),
+        timedOut,
+        aborted,
+        stdoutTruncated,
+      });
     });
+
     child.on("close", (code) => {
       if (settled) return;
       settled = true;
-      if (timer) clearTimeout(timer);
-      resolve({ code: code ?? -1, stdout, stderr });
+      cleanup();
+      resolve({
+        code: code ?? -1,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        timedOut,
+        aborted,
+        stdoutTruncated,
+      });
     });
+  });
+}
+
+function run(
+  cmd: string,
+  args: string[],
+  opts: {
+    cwd?: string;
+    timeoutMs?: number;
+    env?: NodeJS.ProcessEnv;
+    maxStdoutBytes?: number;
+    maxStderrBytes?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<RunResult> {
+  return runBoundedSubprocess(cmd, args, opts);
+}
+
+function buildFetchSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(DEFAULT_HTTP_TIMEOUT_MS);
+  if (!signal) return timeout;
+  return AbortSignal.any([signal, timeout]);
+}
+
+function reportGitHubRateLimit(
+  res: Response,
+  cb?: (info: GitHubRateLimitInfo) => void,
+): void {
+  if (!cb) return;
+  const remRaw = res.headers.get("x-ratelimit-remaining");
+  const limRaw = res.headers.get("x-ratelimit-limit");
+  const resetRaw = res.headers.get("x-ratelimit-reset");
+  const remaining = remRaw !== null ? Number.parseInt(remRaw, 10) : null;
+  const limit = limRaw !== null ? Number.parseInt(limRaw, 10) : null;
+  const resetAt = resetRaw !== null ? Number.parseInt(resetRaw, 10) * 1000 : null;
+  cb({
+    remaining: remaining !== null && Number.isFinite(remaining) ? remaining : null,
+    limit: limit !== null && Number.isFinite(limit) ? limit : null,
+    resetAt: resetAt !== null && Number.isFinite(resetAt) ? resetAt : null,
   });
 }
 
@@ -137,22 +315,32 @@ function authHeaders(authToken?: string | null): Record<string, string> {
 export async function fetchRepoMeta(
   coords: RepoCoords,
   authToken?: string | null,
+  log: ScannerLogger = noopLogger,
+  opts?: {
+    signal?: AbortSignal;
+    onRateLimit?: (info: GitHubRateLimitInfo) => void;
+  },
 ): Promise<RepoMeta | null> {
   try {
     const r = await fetch(
       `https://api.github.com/repos/${coords.owner}/${coords.repo}`,
       {
         headers: authHeaders(authToken),
+        signal: buildFetchSignal(opts?.signal),
       },
     );
+    reportGitHubRateLimit(r, opts?.onRateLimit);
     if (!r.ok) {
-      logger.warn(
+      log.warn(
         { status: r.status, owner: coords.owner, repo: coords.repo },
         "GitHub repo metadata fetch failed",
       );
       return null;
     }
     const data = (await r.json()) as Record<string, unknown>;
+    const topics = Array.isArray(data.topics)
+      ? data.topics.filter((t): t is string => typeof t === "string")
+      : [];
     return {
       fullName: (data.full_name as string) ?? null,
       defaultBranch: (data.default_branch as string) ?? "main",
@@ -168,9 +356,43 @@ export async function fetchRepoMeta(
           | undefined) ?? null,
       repoName: (data.name as string) ?? null,
       isPrivate: Boolean(data.private),
+      topics,
+      archived: Boolean(data.archived),
+      isFork: Boolean(data.fork),
     };
   } catch (err) {
-    logger.warn({ err }, "fetchRepoMeta failed");
+    log.warn({ err }, "fetchRepoMeta failed");
+    return null;
+  }
+}
+
+export async function fetchRepoHeadSha(
+  coords: RepoCoords,
+  branch: string,
+  authToken?: string | null,
+  log: ScannerLogger = noopLogger,
+  opts?: {
+    signal?: AbortSignal;
+    onRateLimit?: (info: GitHubRateLimitInfo) => void;
+  },
+): Promise<string | null> {
+  try {
+    const r = await fetch(
+      `https://api.github.com/repos/${coords.owner}/${coords.repo}/commits/${encodeURIComponent(branch)}`,
+      {
+        headers: {
+          ...authHeaders(authToken),
+          Accept: "application/vnd.github.sha",
+        },
+        signal: buildFetchSignal(opts?.signal),
+      },
+    );
+    reportGitHubRateLimit(r, opts?.onRateLimit);
+    if (!r.ok) return null;
+    const sha = (await r.text()).trim();
+    return /^[0-9a-f]{7,40}$/i.test(sha) ? sha : null;
+  } catch (err) {
+    log.warn({ err }, "fetchRepoHeadSha failed");
     return null;
   }
 }
@@ -178,19 +400,30 @@ export async function fetchRepoMeta(
 export async function fetchGitHubSignals(
   coords: RepoCoords,
   authToken?: string | null,
+  log: ScannerLogger = noopLogger,
+  opts?: {
+    signal?: AbortSignal;
+    onRateLimit?: (info: GitHubRateLimitInfo) => void;
+  },
 ): Promise<GhSignals> {
-  // Recent commits — used for last commit recency and a contributor sample.
+  // Recent commits — used for last commit recency, HEAD SHA, and contributor sample.
   let lastCommitDays = 9999;
   let recentCommitCount = 0;
+  let headCommitSha: string | null = null;
   const recentAuthors = new Map<string, number>();
 
   try {
     const r = await fetch(
       `https://api.github.com/repos/${coords.owner}/${coords.repo}/commits?per_page=100`,
-      { headers: authHeaders(authToken) },
+      {
+        headers: authHeaders(authToken),
+        signal: buildFetchSignal(opts?.signal),
+      },
     );
+    reportGitHubRateLimit(r, opts?.onRateLimit);
     if (r.ok) {
       const arr = (await r.json()) as Array<{
+        sha?: string;
         commit?: {
           author?: { date?: string; name?: string };
         };
@@ -198,6 +431,9 @@ export async function fetchGitHubSignals(
       }>;
       recentCommitCount = arr.length;
       if (arr.length > 0) {
+        if (typeof arr[0]?.sha === "string") {
+          headCommitSha = arr[0].sha;
+        }
         const first = arr[0]?.commit?.author?.date;
         if (first) {
           const ageMs = Date.now() - new Date(first).getTime();
@@ -211,7 +447,7 @@ export async function fetchGitHubSignals(
       }
     }
   } catch (err) {
-    logger.warn({ err }, "GitHub commits fetch failed");
+    log.warn({ err }, "GitHub commits fetch failed");
   }
 
   // Contributors — for total contributor count and a stable bus factor.
@@ -220,8 +456,12 @@ export async function fetchGitHubSignals(
   try {
     const r = await fetch(
       `https://api.github.com/repos/${coords.owner}/${coords.repo}/contributors?per_page=100&anon=1`,
-      { headers: authHeaders(authToken) },
+      {
+        headers: authHeaders(authToken),
+        signal: buildFetchSignal(opts?.signal),
+      },
     );
+    reportGitHubRateLimit(r, opts?.onRateLimit);
     if (r.ok) {
       const arr = (await r.json()) as Array<{ contributions?: number }>;
       contributorCount = arr.length;
@@ -243,7 +483,7 @@ export async function fetchGitHubSignals(
       busFactor = count;
     }
   } catch (err) {
-    logger.warn({ err }, "GitHub contributors fetch failed");
+    log.warn({ err }, "GitHub contributors fetch failed");
   }
 
   if (busFactor === 0) {
@@ -265,6 +505,7 @@ export async function fetchGitHubSignals(
     contributorCount,
     commitCount: recentCommitCount,
     lastCommitDays,
+    headCommitSha,
   };
 }
 
@@ -296,6 +537,7 @@ async function createAskpassHelper(token: string): Promise<{ helperPath: string;
 async function runGitClone(
   args: string[],
   authToken?: string | null,
+  signal?: AbortSignal,
 ): Promise<RunResult> {
   if (!authToken) {
     // Anonymous clone: use the ambient environment. We only set
@@ -304,6 +546,7 @@ async function runGitClone(
     return run("git", args, {
       timeoutMs: 90_000,
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      signal,
     });
   }
   // Authenticated clone: funnel the PAT through GIT_ASKPASS so it never
@@ -318,6 +561,7 @@ async function runGitClone(
         GIT_TERMINAL_PROMPT: "0",
         REPOTRUST_GIT_TOKEN: authToken,
       },
+      signal,
     });
   } finally {
     await rm(helper.dir, { recursive: true, force: true });
@@ -328,6 +572,8 @@ async function shallowClone(
   coords: RepoCoords,
   defaultBranch: string,
   authToken?: string | null,
+  log: ScannerLogger = noopLogger,
+  opts?: { blobLimit?: string | null; signal?: AbortSignal },
 ): Promise<string | null> {
   const dir = await mkdtemp(path.join(tmpdir(), "repotrust-"));
   // With GIT_ASKPASS, embed only a username (x-access-token) in the URL so git
@@ -335,6 +581,10 @@ async function shallowClone(
   // passed via argv.
   const userPrefix = authToken ? "x-access-token@" : "";
   const url = `https://${userPrefix}github.com/${coords.owner}/${coords.repo}.git`;
+  const filterArgs = opts?.blobLimit
+    ? [`--filter=blob:limit=${opts.blobLimit}`]
+    : [];
+
   const r = await runGitClone(
     [
       "clone",
@@ -343,21 +593,31 @@ async function shallowClone(
       "--single-branch",
       "--branch",
       defaultBranch,
+      ...filterArgs,
       url,
       dir,
     ],
     authToken,
+    opts?.signal,
   );
   if (r.code === 0) return dir;
-  logger.warn(
+  if (r.aborted) {
+    await rm(dir, { recursive: true, force: true });
+    return null;
+  }
+  log.warn(
     { code: r.code, stderr: sanitizeGitStderr(r.stderr), branch: defaultBranch },
-    "git clone with explicit branch failed; retrying with repo default",
+    "git clone with explicit branch/filter failed; retrying with repo default",
   );
   await rm(dir, { recursive: true, force: true });
   const dir2 = await mkdtemp(path.join(tmpdir(), "repotrust-"));
-  const r2 = await runGitClone(["clone", "--depth", "1", url, dir2], authToken);
+  const r2 = await runGitClone(
+    ["clone", "--depth", "1", url, dir2],
+    authToken,
+    opts?.signal,
+  );
   if (r2.code !== 0) {
-    logger.warn(
+    log.warn(
       { code: r2.code, stderr: sanitizeGitStderr(r2.stderr) },
       "git clone fallback failed",
     );
@@ -430,7 +690,10 @@ type GitleaksRunResult = {
   raw: unknown;
 };
 
-async function runGitleaks(repoDir: string): Promise<GitleaksRunResult> {
+async function runGitleaks(
+  repoDir: string,
+  opts?: { maxTargetMb?: number | null; signal?: AbortSignal },
+): Promise<GitleaksRunResult> {
   if (!(await commandExists("gitleaks"))) {
     return {
       secretsFound: 0,
@@ -442,24 +705,29 @@ async function runGitleaks(repoDir: string): Promise<GitleaksRunResult> {
     };
   }
   const version = await getToolVersion("gitleaks");
-  const reportPath = path.join(repoDir, ".gitleaks-report.json");
-  await run(
-    "gitleaks",
-    [
-      "detect",
-      "--no-git",
-      "--source",
-      repoDir,
-      "--report-format",
-      "json",
-      "--report-path",
-      reportPath,
-      "--exit-code",
-      "0",
-    ],
-    { timeoutMs: 120_000 },
-  );
+  // Write report outside repoDir so gitleaks, semgrep, and trivy can run safely in parallel.
+  const reportDir = await mkdtemp(path.join(tmpdir(), "repotrust-gl-"));
+  const reportPath = path.join(reportDir, "report.json");
+  const args = [
+    "detect",
+    "--no-git",
+    "--source",
+    repoDir,
+    "--report-format",
+    "json",
+    "--report-path",
+    reportPath,
+    "--exit-code",
+    "0",
+  ];
+  if (opts?.maxTargetMb && opts.maxTargetMb > 0) {
+    args.push("--max-target-megabytes", String(opts.maxTargetMb));
+  }
   try {
+    await run("gitleaks", args, {
+      timeoutMs: 120_000,
+      signal: opts?.signal,
+    });
     const text = await readFile(reportPath, "utf8");
     const data = JSON.parse(text) as unknown;
     const arr = Array.isArray(data) ? data : [];
@@ -506,6 +774,8 @@ async function runGitleaks(repoDir: string): Promise<GitleaksRunResult> {
       enrichedFindings: [],
       raw: null,
     };
+  } finally {
+    await rm(reportDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -519,27 +789,60 @@ function stripRepoPrefix(filePath: string, repoDir: string): string {
 
 async function runSemgrep(
   repoDir: string,
-): Promise<{ staticIssues: number; available: boolean; version: string | null; raw: unknown }> {
+  repoFullName: string,
+  opts?: {
+    tier?: AnalysisTier;
+    timeoutSec?: number;
+    signal?: AbortSignal;
+  },
+): Promise<{
+  staticIssues: number;
+  rawCount: number;
+  available: boolean;
+  version: string | null;
+  raw: unknown;
+}> {
   if (!(await commandExists("semgrep"))) {
-    return { staticIssues: 0, available: false, version: null, raw: null };
+    return { staticIssues: 0, rawCount: 0, available: false, version: null, raw: null };
   }
   const version = await getToolVersion("semgrep");
-  const r = await run(
-    "semgrep",
-    [
-      "scan",
-      "--config",
-      "auto",
-      "--json",
-      "--quiet",
-      "--timeout",
-      "60",
-      "--max-target-bytes",
-      "5000000",
-      repoDir,
-    ],
-    { timeoutMs: 180_000 },
-  );
+  const semgrepConfig = process.env.SEMGREP_CONFIG?.trim() || "auto";
+  const timeoutSec = opts?.timeoutSec && opts.timeoutSec > 0 ? opts.timeoutSec : 60;
+  const maxTargetBytes = opts?.tier === "standard" ? "1000000" : "5000000";
+  const args = [
+    "scan",
+    "--config",
+    semgrepConfig,
+    "--metrics=off",
+    "--json",
+    "--quiet",
+    "--timeout",
+    String(timeoutSec),
+    "--max-target-bytes",
+    maxTargetBytes,
+  ];
+  if (opts?.tier === "standard") {
+    args.push(
+      "--exclude",
+      "test",
+      "--exclude",
+      "tests",
+      "--exclude",
+      "docs",
+      "--exclude",
+      "vendor",
+      "--exclude",
+      "dist",
+      "--exclude",
+      "node_modules",
+    );
+  }
+  args.push(repoDir);
+
+  const r = await run("semgrep", args, {
+    timeoutMs: Math.min(180_000, timeoutSec * 1000 + 60_000),
+    signal: opts?.signal,
+  });
   try {
     const data = JSON.parse(r.stdout) as { results?: unknown[] };
     const rawFindings = Array.isArray(data.results) ? data.results : [];
@@ -551,10 +854,24 @@ async function runSemgrep(
       const metadata = (extra.metadata ?? {}) as Record<string, unknown>;
       const sevRaw = String(extra.severity ?? "INFO").toUpperCase();
       const severity =
-        sevRaw === "ERROR" ? "error" : sevRaw === "WARNING" ? "warning" : "info";
+        (sevRaw === "ERROR" ? "error" : sevRaw === "WARNING" ? "warning" : "info") as "error" | "warning" | "info";
       let primaryUrl: string | null = null;
       const src = metadata.source ?? metadata.source_uri ?? metadata.shortlink;
       if (typeof src === "string") primaryUrl = src;
+
+      let cweList: string[] = [];
+      if (metadata.cwe) {
+        if (Array.isArray(metadata.cwe)) {
+          cweList = metadata.cwe.map(String);
+        } else if (typeof metadata.cwe === "string") {
+          cweList = [metadata.cwe];
+        }
+      }
+
+      const rawLines = typeof extra.lines === "string" ? extra.lines : "";
+      const codeLines =
+        rawLines.length > 500 ? `${rawLines.slice(0, 500)}…` : rawLines;
+
       return {
         checkId: typeof o.check_id === "string" ? o.check_id : "unknown",
         message: typeof extra.message === "string" ? extra.message : "",
@@ -563,16 +880,22 @@ async function runSemgrep(
         startLine: Number.isFinite(start.line) ? Number(start.line) : 0,
         endLine: Number.isFinite(end.line) ? Number(end.line) : 0,
         primaryUrl,
+        codeLines,
+        cwe: cweList,
       };
     });
+
+    const semgrepConfidence = computeSemgrepConfidence(findings, repoFullName);
+
     return {
-      staticIssues: rawFindings.length,
+      staticIssues: semgrepConfidence.calibratedCount,
+      rawCount: rawFindings.length,
       available: true,
       version,
-      raw: { findings },
+      raw: { findings: semgrepConfidence.enrichedFindings },
     };
   } catch {
-    return { staticIssues: 0, available: true, version, raw: null };
+    return { staticIssues: 0, rawCount: 0, available: true, version, raw: null };
   }
 }
 
@@ -588,7 +911,10 @@ type TrivyResult = {
   raw: unknown;
 };
 
-async function runTrivy(repoDir: string): Promise<TrivyResult> {
+async function runTrivy(
+  repoDir: string,
+  opts?: { signal?: AbortSignal },
+): Promise<TrivyResult> {
   if (!(await commandExists("trivy"))) {
     return {
       criticalVulns: 0,
@@ -603,21 +929,27 @@ async function runTrivy(repoDir: string): Promise<TrivyResult> {
     };
   }
   const version = await getToolVersion("trivy");
-  const r = await run(
-    "trivy",
-    [
-      "fs",
-      "--quiet",
-      "--scanners",
-      "vuln",
-      "--format",
-      "json",
-      "--timeout",
-      "120s",
-      repoDir,
-    ],
-    { timeoutMs: 180_000 },
-  );
+  // Avoid Trivy cache lock contention if startup DB warm is still in flight.
+  await waitForTrivyReady(15_000);
+  const args = [
+    "fs",
+    "--quiet",
+    "--scanners",
+    "vuln",
+    "--format",
+    "json",
+    "--timeout",
+    "120s",
+  ];
+  if (isTrivyDbReady()) {
+    args.push("--skip-db-update");
+  }
+  args.push(repoDir);
+
+  const r = await run("trivy", args, {
+    timeoutMs: 180_000,
+    signal: opts?.signal,
+  });
   try {
     const data = JSON.parse(r.stdout) as {
       Results?: Array<{
@@ -831,7 +1163,10 @@ async function* walk(
   }
 }
 
-async function heuristicSecretScan(repoDir: string): Promise<number> {
+async function heuristicSecretScan(
+  repoDir: string,
+  log: ScannerLogger = noopLogger,
+): Promise<number> {
   let total = 0;
   try {
     for await (const file of walk(repoDir, 4000)) {
@@ -848,7 +1183,7 @@ async function heuristicSecretScan(repoDir: string): Promise<number> {
       }
     }
   } catch (err) {
-    logger.warn({ err }, "heuristic secret scan failed");
+    log.warn({ err }, "heuristic secret scan failed");
   }
   return total;
 }
@@ -865,7 +1200,10 @@ const RISKY_PATTERNS: RegExp[] = [
   /SELECT\s+\*\s+FROM\s+\w+\s+WHERE.*\$\{/gi,
 ];
 
-async function heuristicStaticScan(repoDir: string): Promise<number> {
+async function heuristicStaticScan(
+  repoDir: string,
+  log: ScannerLogger = noopLogger,
+): Promise<number> {
   let total = 0;
   try {
     for await (const file of walk(repoDir, 3000)) {
@@ -884,7 +1222,7 @@ async function heuristicStaticScan(repoDir: string): Promise<number> {
       }
     }
   } catch (err) {
-    logger.warn({ err }, "heuristic static scan failed");
+    log.warn({ err }, "heuristic static scan failed");
   }
   return total;
 }
@@ -967,6 +1305,10 @@ export type ScanArtifacts = {
   };
   meta: RepoMeta | null;
   raw: Record<string, unknown>;
+  headCommitSha: string | null;
+  analysisTier: Exclude<AnalysisTier, "deny">;
+  skippedScanners: string[];
+  stageTimings: StageTimings;
 };
 
 export type StageReporter = (
@@ -974,24 +1316,86 @@ export type StageReporter = (
   progress: number,
 ) => Promise<void> | void;
 
+export interface PerformScanOptions {
+  logger?: ScannerLogger;
+  signal?: AbortSignal;
+  precomputedMeta?: RepoMeta | null;
+  policy?: RepoPolicyDecision;
+  policyConfig?: Partial<RepoPolicyConfig>;
+  onGitHubRateLimit?: (info: GitHubRateLimitInfo) => void;
+}
+
 export async function performScan(
   coords: RepoCoords,
   report: StageReporter,
   authToken?: string | null,
+  options?: PerformScanOptions,
 ): Promise<ScanArtifacts> {
+  const totalStart = Date.now();
+  const log = options?.logger ?? noopLogger;
+  const signal = options?.signal;
   const raw: Record<string, unknown> = {};
 
+  const metaStart = Date.now();
   await report("Fetching repository metadata", 10);
-  const meta = await fetchRepoMeta(coords, authToken);
+  const meta =
+    options?.precomputedMeta !== undefined
+      ? options.precomputedMeta
+      : await fetchRepoMeta(coords, authToken, log, {
+          signal,
+          onRateLimit: options?.onGitHubRateLimit,
+        });
+  const metaMs = Date.now() - metaStart;
 
+  const decision: RepoPolicyDecision =
+    options?.policy ??
+    (meta
+      ? evaluateRepoPolicy(meta, options?.policyConfig)
+      : {
+          tier: "full",
+          denyCode: null,
+          reason: "Metadata unavailable; defaulting to full pipeline.",
+          cloneBlobLimit: "2m",
+          runGitleaks: true,
+          runTrivy: true,
+          runSemgrep: true,
+          semgrepTimeoutSec: 60,
+          gitleaksMaxTargetMb: null,
+          skippedScanners: [],
+          isAwesomeOrCurated: false,
+        });
+
+  if (decision.tier === "deny") {
+    throw new Error(decision.reason);
+  }
+
+  const ghStart = Date.now();
   await report("Analyzing repository activity", 25);
-  const gh = await fetchGitHubSignals(coords, authToken);
+  const gh = await fetchGitHubSignals(coords, authToken, log, {
+    signal,
+    onRateLimit: options?.onGitHubRateLimit,
+  });
+  const githubSignalsMs = Date.now() - ghStart;
   raw.github = gh;
+  raw.policy = {
+    tier: decision.tier,
+    reason: decision.reason,
+    skippedScanners: decision.skippedScanners,
+    isAwesomeOrCurated: decision.isAwesomeOrCurated,
+  };
 
+  const cloneStart = Date.now();
   await report("Cloning repository", 40);
   const branch = meta?.defaultBranch ?? "main";
-  const repoDir = await shallowClone(coords, branch, authToken);
+  const repoDir = await shallowClone(coords, branch, authToken, log, {
+    blobLimit: decision.cloneBlobLimit,
+    signal,
+  });
+  const cloneMs = Date.now() - cloneStart;
   if (!repoDir) {
+    if (signal?.aborted) {
+      throw new Error("Scan aborted due to server shutdown.");
+    }
     throw new Error(
       meta?.isPrivate
         ? "Failed to clone this private repository. Check that your saved GitHub token has `repo` scope and access to this repo."
@@ -1008,8 +1412,58 @@ export async function performScan(
     ]);
     raw.deps = deps;
 
-    await report("Scanning for secrets", 65);
-    const gitleaks = await runGitleaks(repoDir);
+    await report(
+      decision.runSemgrep
+        ? "Running security scanners in parallel"
+        : "Running light security scanners (secrets + dependencies)",
+      65,
+    );
+
+    const gitleaksStart = Date.now();
+    const gitleaksPromise = runGitleaks(repoDir, {
+      maxTargetMb: decision.gitleaksMaxTargetMb,
+      signal,
+    }).then((res) => ({ res, ms: Date.now() - gitleaksStart }));
+
+    const semgrepStart = Date.now();
+    const semgrepPromise = decision.runSemgrep
+      ? runSemgrep(repoDir, `${coords.owner}/${coords.repo}`, {
+          tier: decision.tier,
+          timeoutSec: decision.semgrepTimeoutSec,
+          signal,
+        }).then((res) => ({ res, ms: Date.now() - semgrepStart, skipped: false }))
+      : Promise.resolve({
+          res: {
+            staticIssues: 0,
+            rawCount: 0,
+            available: false,
+            version: null,
+            raw: null,
+          },
+          ms: 0,
+          skipped: true,
+        });
+
+    const trivyStart = Date.now();
+    const trivyPromise = runTrivy(repoDir, { signal }).then((res) => ({
+      res,
+      ms: Date.now() - trivyStart,
+    }));
+
+    const [gitleaksOut, semgrepOut, trivyOut] = await Promise.all([
+      gitleaksPromise,
+      semgrepPromise,
+      trivyPromise,
+    ]);
+
+    if (signal?.aborted) {
+      throw new Error("Scan aborted due to server shutdown.");
+    }
+
+    const gitleaks = gitleaksOut.res;
+    const semgrep = semgrepOut.res;
+    const trivy = trivyOut.res;
+
     raw.gitleaks = {
       available: gitleaks.available,
       count: gitleaks.secretsFound,
@@ -1019,20 +1473,15 @@ export async function performScan(
     const secretsFound = gitleaks.secretsFound;
     let gitleaksRisk = gitleaks.gitleaksRisk;
     if (!gitleaks.available) {
-      // Gitleaks not installed — fall back to simple heuristic scan.
-      // The heuristic count is used as a rough proxy risk (no confidence model).
-      const heuristic = await heuristicSecretScan(repoDir);
-      // Map heuristic count to an approximate risk score matching the engine scale.
-      // Each heuristic hit contributes a moderate fixed signal (confidence ~0.4).
+      const heuristic = await heuristicSecretScan(repoDir, log);
       gitleaksRisk = heuristic * Math.log(1 + 0.4);
       raw.secretsHeuristic = { count: heuristic, synthetic: true };
     }
 
-    await report("Running static analysis", 78);
-    const semgrep = await runSemgrep(repoDir);
     raw.semgrep = {
       available: semgrep.available,
-      count: semgrep.staticIssues,
+      skipped: semgrepOut.skipped,
+      count: semgrep.rawCount,
       version: semgrep.version,
       findings:
         semgrep.raw && typeof semgrep.raw === "object"
@@ -1040,14 +1489,12 @@ export async function performScan(
           : [],
     };
     let staticIssues = semgrep.staticIssues;
-    if (!semgrep.available) {
-      const heuristic = await heuristicStaticScan(repoDir);
+    if (!semgrep.available && !semgrepOut.skipped) {
+      const heuristic = await heuristicStaticScan(repoDir, log);
       staticIssues = heuristic;
       raw.staticHeuristic = { count: heuristic, synthetic: true };
     }
 
-    await report("Scanning dependencies for vulnerabilities", 90);
-    const trivy = await runTrivy(repoDir);
     raw.trivy = {
       available: trivy.available,
       critical: trivy.criticalVulns,
@@ -1068,11 +1515,7 @@ export async function performScan(
     let outdatedRatio = trivy.outdatedDependenciesRatio;
 
     if (!trivy.available) {
-      // Without trivy we can't know real CVEs. We don't fabricate vuln counts;
-      // we estimate "outdated" by treating large dependency footprints in
-      // unmaintained repos as proxy risk via the staleness factor.
       raw.trivySynthetic = { synthetic: true };
-      // Rough proxy: any project with >100 deps and >1y stale → mark as 60% outdated.
       if (deps.totalDeps > 100 && gh.lastCommitDays > 365) {
         outdatedRatio = 0.6;
       } else if (deps.totalDeps > 50 && gh.lastCommitDays > 180) {
@@ -1080,7 +1523,7 @@ export async function performScan(
       }
     }
 
-    await report("Computing trust score", 96);
+    await report("Computing trust score", 95);
 
     const signals = {
       criticalVulns,
@@ -1105,7 +1548,26 @@ export async function performScan(
       openIssues: meta?.openIssues ?? 0,
     };
 
-    return { signals, meta, raw };
+    const stageTimings: StageTimings = {
+      metaMs,
+      githubSignalsMs,
+      cloneMs,
+      gitleaksMs: gitleaksOut.ms,
+      semgrepMs: semgrepOut.ms,
+      trivyMs: trivyOut.ms,
+      scoringMs: 0,
+      totalMs: Date.now() - totalStart,
+    };
+
+    return {
+      signals,
+      meta,
+      raw,
+      headCommitSha: gh.headCommitSha,
+      analysisTier: decision.tier,
+      skippedScanners: decision.skippedScanners,
+      stageTimings,
+    };
   } finally {
     await rm(repoDir, { recursive: true, force: true }).catch(() => undefined);
   }
